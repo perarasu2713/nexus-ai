@@ -29,6 +29,7 @@ from app.schemas.auth import (
     LoginRequest,
     RegisterRequest,
     ResetPasswordRequest,
+    VerifyEmailRequest,
 )
 from app.services.auth_service import (
     hash_password,
@@ -36,7 +37,11 @@ from app.services.auth_service import (
     create_access_token,
 )
 from app.services.audit_service import create_audit_log
-from app.services.email_service import send_password_reset_email
+from app.services import email_verification_service as verification_service
+from app.services.email_service import (
+    send_password_reset_email,
+    send_verification_email,
+)
 from app.services.password_reset_service import (
     ResetTokenInvalid,
     consume_reset_token,
@@ -227,6 +232,7 @@ def _auth_payload(
                 "full_name": user.full_name,
                 "email": user.email,
                 "is_active": user.is_active,
+                "email_verified": user.email_verified_at is not None,
             },
             "workspace": {
                 "id": str(workspace.id),
@@ -281,6 +287,17 @@ def _auth_error(
     return error_response
 
 
+def _verification_link(raw_token: str) -> str:
+    """
+    Link for the verification email. The token goes in the URL fragment
+    (#), which browsers never send to servers or put in Referer headers.
+    """
+    return (
+        f"{settings.frontend_base_url.rstrip('/')}"
+        f"/verify-email#token={raw_token}"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -290,6 +307,7 @@ def register_user(
     request: RegisterRequest,
     http_request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
     email = str(request.email).lower()
@@ -334,7 +352,13 @@ def register_user(
         )
         family_id = user_session.family_id
 
-        # User, workspace, session and audit entry are saved together.
+        verification_token = verification_service.create_verification_token(
+            db, user.id, client["ip_address"]
+        )
+        recipient_name = user.full_name
+
+        # User, workspace, session, verification token and audit entries
+        # are saved together.
         create_audit_log(
             db=db,
             user_id=user.id,
@@ -346,6 +370,15 @@ def register_user(
                 "session_family_id": str(family_id),
                 **client,
             },
+        )
+
+        create_audit_log(
+            db=db,
+            user_id=user.id,
+            action="user.email_verification_sent",
+            resource_type="user",
+            resource_id=user.id,
+            details={"trigger": "registration", **client},
         )
 
         payload = _auth_payload(
@@ -364,6 +397,14 @@ def register_user(
             status_code=500,
             detail="Account registration failed.",
         )
+
+    # Sent after the response, so a slow mail server never delays sign-up.
+    background_tasks.add_task(
+        send_verification_email,
+        email,
+        recipient_name,
+        _verification_link(verification_token),
+    )
 
     _set_refresh_cookie(response, refresh_token)
     return payload
@@ -871,6 +912,10 @@ def reset_password(
         user.failed_login_attempts = 0
         user.locked_until = None
 
+        # Opening the reset link proves the user controls this inbox.
+        if user.email_verified_at is None:
+            user.email_verified_at = datetime.now(timezone.utc)
+
         invalidate_user_tokens(db, user_id)
 
         sessions_ended = revoke_all_user_sessions(
@@ -915,4 +960,149 @@ def reset_password(
             "Your password has been reset. "
             "Please sign in with your new password."
         ),
+    }
+
+
+VERIFY_LINK_INVALID_MESSAGE = (
+    "This verification link is invalid or has expired. "
+    "Please request a new one."
+)
+
+
+@router.post("/verify-email")
+def verify_email(
+    request: VerifyEmailRequest,
+    http_request: Request,
+    db: Session = Depends(get_db),
+):
+    """
+    Confirm an email address with a valid, unused, unexpired token.
+
+    Does not require sign-in, because the link may be opened in a
+    different browser or on a phone.
+    """
+    client = _client_context(http_request)
+
+    try:
+        user_id = verification_service.consume_verification_token(
+            db, request.token
+        )
+
+        user = db.get(User, user_id)
+
+        if user is None or not user.is_active:
+            raise verification_service.VerificationTokenInvalid()
+
+        if user.email_verified_at is None:
+            user.email_verified_at = datetime.now(timezone.utc)
+
+            create_audit_log(
+                db=db,
+                user_id=user_id,
+                action="user.email_verified",
+                resource_type="user",
+                resource_id=user_id,
+                details={**client},
+            )
+
+        # Any other pending verification links are no longer needed.
+        verification_service.invalidate_user_tokens(db, user_id)
+
+        db.commit()
+
+    except verification_service.VerificationTokenInvalid:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=VERIFY_LINK_INVALID_MESSAGE)
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Email verification failed.")
+        raise HTTPException(
+            status_code=500,
+            detail="Email verification failed. Please try again.",
+        )
+
+    return {
+        "success": True,
+        "message": "Your email address has been verified.",
+    }
+
+
+@router.post("/resend-verification", status_code=status.HTTP_202_ACCEPTED)
+def resend_verification(
+    http_request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Send a new verification email to the signed-in user.
+
+    Issuing a new link invalidates older ones. Limited per hour.
+    """
+    client = _client_context(http_request)
+
+    # get_current_user loads the user in its own session; use ours.
+    user = db.get(User, current_user.id)
+
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=401, detail=SESSION_ENDED_MESSAGE)
+
+    if user.email_verified_at is not None:
+        return {
+            "success": True,
+            "message": "Your email address is already verified.",
+            "already_verified": True,
+        }
+
+    user_id = user.id
+    recipient_email = user.email
+    recipient_name = user.full_name
+
+    try:
+        recent = verification_service.count_recent_requests(db, user_id)
+
+        if recent >= settings.email_verification_max_per_hour:
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    "Too many verification emails requested. "
+                    "Please try again in an hour."
+                ),
+            )
+
+        raw_token = verification_service.create_verification_token(
+            db, user_id, client["ip_address"]
+        )
+
+        create_audit_log(
+            db=db,
+            user_id=user_id,
+            action="user.email_verification_sent",
+            resource_type="user",
+            resource_id=user_id,
+            details={"trigger": "resend", **client},
+        )
+
+        db.commit()
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Resending the verification email failed.")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not send the verification email. Please try again.",
+        )
+
+    background_tasks.add_task(
+        send_verification_email,
+        recipient_email,
+        recipient_name,
+        _verification_link(raw_token),
+    )
+
+    return {
+        "success": True,
+        "message": "Verification email sent. Please check your inbox.",
+        "already_verified": False,
     }

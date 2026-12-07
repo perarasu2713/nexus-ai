@@ -76,11 +76,16 @@ class ResetPasswordRequest(BaseModel):
         return validate_password_strength(value)
 
 
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
 class UserResponse(BaseModel):
     id: str
     full_name: str
     email: str
     is_active: bool
+    email_verified: bool = False
 
 
 class AuthResponse(BaseModel):
