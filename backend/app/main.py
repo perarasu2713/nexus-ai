@@ -1,0 +1,59 @@
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.api.routes.chat import router as chat_router
+from app.api.routes.documents import router as documents_router
+from app.api.routes.auth import router as auth_router
+
+app = FastAPI(
+    title="NEXUS AI",
+    description="Enterprise Knowledge Intelligence Platform",
+    version="1.0.0"
+)
+
+# API Routes
+app.include_router(
+    auth_router,
+    prefix="/api/v1",
+    tags=["Authentication"]
+)
+
+app.include_router(
+    chat_router,
+    prefix="/api/v1",
+    tags=["Chat"]
+)
+
+app.include_router(
+    documents_router,
+    prefix="/api/v1",
+    tags=["Documents"]
+)
+
+# Frontend communication
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"]
+)
+
+
+@app.get("/")
+def root():
+    return {
+        "application": "NEXUS AI",
+        "message": "Enterprise AI Platform is running!",
+        "status": "online"
+    }
+
+
+@app.get("/api/v1/health")
+def health_check():
+    return {
+        "status": "healthy",
+        "backend": "running",
+        "application": "NEXUS AI"
+    }
