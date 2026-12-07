@@ -1,13 +1,14 @@
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from app.core.config import settings
 
 from app.api.routes.chat import router as chat_router
 from app.api.routes.documents import router as documents_router
 from app.api.routes.auth import router as auth_router
 
 app = FastAPI(
-    title="NEXUS AI",
+    title=settings.app_name,
     description="Enterprise Knowledge Intelligence Platform",
     version="1.0.0"
 )
@@ -34,7 +35,7 @@ app.include_router(
 # Frontend communication
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=settings.cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"]

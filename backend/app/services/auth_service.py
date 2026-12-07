@@ -1,19 +1,9 @@
-
-import os
 from datetime import datetime, timedelta, timezone
 
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 
-
-# JWT configuration
-SECRET_KEY = os.getenv("JWT_SECRET_KEY")
-
-if not SECRET_KEY:
-    raise RuntimeError("JWT_SECRET_KEY is missing from backend .env")
-
-ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 30
+from app.core.config import settings
 
 
 # Password hashing
@@ -44,17 +34,20 @@ def create_access_token(
 ) -> str:
     to_encode = data.copy()
 
-    expire = datetime.now(timezone.utc) + (
+    issued_at = datetime.now(timezone.utc)
+    expire = issued_at + (
         expires_delta
-        or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+        or timedelta(minutes=settings.access_token_expire_minutes)
     )
 
-    to_encode.update({"exp": expire})
+    # "iat" (issued at) will let us invalidate older tokens later,
+    # for example after a password change.
+    to_encode.update({"exp": expire, "iat": issued_at})
 
     return jwt.encode(
         to_encode,
-        SECRET_KEY,
-        algorithm=ALGORITHM
+        settings.jwt_secret_key.get_secret_value(),
+        algorithm=settings.jwt_algorithm
     )
 
 
@@ -63,8 +56,8 @@ def decode_access_token(token: str):
     try:
         payload = jwt.decode(
             token,
-            SECRET_KEY,
-            algorithms=[ALGORITHM]
+            settings.jwt_secret_key.get_secret_value(),
+            algorithms=[settings.jwt_algorithm]
         )
         return payload
 

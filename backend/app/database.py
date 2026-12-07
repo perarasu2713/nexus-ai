@@ -1,24 +1,18 @@
-
-import os
-
-from dotenv import load_dotenv
 from sqlalchemy import create_engine, text
-from sqlalchemy.orm import sessionmaker
-from sqlalchemy.orm import declarative_base
+from sqlalchemy.orm import declarative_base, sessionmaker
+
+from app.core.config import settings
 
 
-# Load environment variables from backend/.env
-load_dotenv()
+# Kept for compatibility: migrations/env.py imports this name.
+DATABASE_URL = settings.database_url
+
+
 Base = declarative_base()
-
-DATABASE_URL = os.getenv("DATABASE_URL")
-
-if not DATABASE_URL:
-    raise RuntimeError("DATABASE_URL is missing from backend/.env")
 
 # Create PostgreSQL engine
 engine = create_engine(
-    DATABASE_URL,
+    settings.database_url,
     pool_pre_ping=True,
     pool_size=5,
     max_overflow=10,
@@ -31,6 +25,7 @@ SessionLocal = sessionmaker(
     autoflush=False,
     autocommit=False,
 )
+
 
 # Verify database connectivity
 def test_database_connection():

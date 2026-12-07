@@ -43,13 +43,16 @@ export const sendChatMessage = async (
     )
   }
 
-  const response = await api.post<ChatApiResponse>(
+   const response = await api.post<ChatApiResponse>(
     '/chat',
     request,
     {
       headers: {
         Authorization: `Bearer ${token}`,
       },
+      // Local AI generation can take longer than the default 15 seconds,
+      // especially the first answer while the model loads.
+      timeout: 120000,
     }
   )
 
