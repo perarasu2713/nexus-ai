@@ -8,6 +8,7 @@ from app.api.routes.documents import router as documents_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.audit import router as audit_router
 from app.api.routes.account_sessions import router as account_sessions_router
+from app.api.routes.workspaces import router as workspaces_router
 
 app = FastAPI(
     title=settings.app_name,
@@ -44,6 +45,12 @@ app.include_router(
     account_sessions_router,
     prefix="/api/v1",
     tags=["Account Sessions"]
+)
+
+app.include_router(
+    workspaces_router,
+    prefix="/api/v1",
+    tags=["Workspaces"]
 )
 
 # Frontend communication
