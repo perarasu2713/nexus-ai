@@ -1,4 +1,3 @@
-
 import { api } from './api'
 
 export interface UploadDocumentResponse {
@@ -14,6 +13,7 @@ export interface UploadDocumentResponse {
   }
 }
 
+// Token is added automatically by the api interceptor.
 export const uploadDocument = async (
   file: File,
   workspaceId: string
@@ -23,19 +23,12 @@ export const uploadDocument = async (
   formData.append('file', file)
   formData.append('workspace_id', workspaceId)
 
-  const token = sessionStorage.getItem('nexus_token')
-
-  if (!token) {
-    throw new Error('Authentication required. Please sign in again.')
-  }
-
   const response = await api.post<UploadDocumentResponse>(
     '/documents/upload',
     formData,
     {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
+      // Text extraction and embedding can take a while for large files.
+      timeout: 300000,
     }
   )
 

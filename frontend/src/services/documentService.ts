@@ -1,4 +1,3 @@
-
 import { api } from './api'
 
 export interface DocumentItem {
@@ -17,26 +16,15 @@ export interface DocumentListResponse {
   data: DocumentItem[]
 }
 
+// Token is added automatically by the api interceptor.
 export const getDocuments = async (
   workspaceId: string
 ): Promise<DocumentListResponse> => {
-  const token = sessionStorage.getItem('nexus_token')
-
-  if (!token) {
-    throw new Error('Authentication required. Please sign in again.')
-  }
-
-  const response = await api.get<DocumentListResponse>(
-    '/documents',
-    {
-      params: {
-        workspace_id: workspaceId,
-      },
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    }
-  )
+  const response = await api.get<DocumentListResponse>('/documents', {
+    params: {
+      workspace_id: workspaceId,
+    },
+  })
 
   return response.data
 }

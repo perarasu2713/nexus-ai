@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from 'react'
 import {
   BrainCircuit,
@@ -10,31 +9,70 @@ import {
   MessageSquare,
   Files,
   LogOut,
+  Loader2,
 } from 'lucide-react'
 
 import { checkBackendHealth } from './services/api'
+import { onSessionExpired } from './services/session'
+import {
+  logoutUser,
+  restoreSession,
+  type AuthUser,
+} from './services/authService'
 import ChatWindow from './components/chat/ChatWindow'
 import DocumentLibrary from './components/documents/DocumentLibrary'
 import DocumentUpload from './components/documents/DocumentUpload'
 import AuthPage from './components/auth/AuthPage'
-import type { AuthUser } from './services/authService'
 
-
+// Keys used by the previous sessionStorage-based login. Removed on start.
+const LEGACY_STORAGE_KEYS = ['nexus_user', 'nexus_token', 'nexus_workspace_id']
 
 function App() {
-  const [user, setUser] = useState<AuthUser | null>(() => {
-  const savedUser = sessionStorage.getItem('nexus_user')
-  return savedUser ? JSON.parse(savedUser) as AuthUser : null
-})
-
-const [workspaceId, setWorkspaceId] = useState<string | null>(
-  () => sessionStorage.getItem('nexus_workspace_id')
-)
+  const [user, setUser] = useState<AuthUser | null>(null)
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null)
+  const [restoringSession, setRestoringSession] = useState(true)
 
   const [status, setStatus] = useState('Checking...')
   const [loading, setLoading] = useState(true)
   const [selectedDocumentId, setSelectedDocumentId] =
     useState<string | null>(null)
+  const [libraryVersion, setLibraryVersion] = useState(0)
+
+  const resetSessionState = () => {
+    setUser(null)
+    setWorkspaceId(null)
+    setSelectedDocumentId(null)
+  }
+
+  // Restore the session from the refresh cookie after a page reload.
+  useEffect(() => {
+    LEGACY_STORAGE_KEYS.forEach((key) => sessionStorage.removeItem(key))
+
+    let cancelled = false
+
+    restoreSession()
+      .then((response) => {
+        if (cancelled) return
+        setUser(response.data.user)
+        setWorkspaceId(response.data.workspace.id)
+      })
+      .catch(() => {
+        // No valid session: show the sign-in page.
+      })
+      .finally(() => {
+        if (!cancelled) setRestoringSession(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // If the session can't be renewed (expired, ended elsewhere), sign out.
+  useEffect(() => {
+    onSessionExpired(resetSessionState)
+    return () => onSessionExpired(null)
+  }, [])
 
   const checkConnection = async () => {
     setLoading(true)
@@ -55,30 +93,39 @@ const [workspaceId, setWorkspaceId] = useState<string | null>(
   }, [])
 
   const handleAuthenticated = (
-  authenticatedUser: AuthUser,
-  token: string,
-  workspace: { id: string; name: string }
-) => {
-  sessionStorage.setItem('nexus_user', JSON.stringify(authenticatedUser))
-  sessionStorage.setItem('nexus_token', token)
-  sessionStorage.setItem('nexus_workspace_id', workspace.id)
+    authenticatedUser: AuthUser,
+    _token: string,
+    workspace: { id: string; name: string }
+  ) => {
+    // The access token is already held in memory by authService.
+    setUser(authenticatedUser)
+    setWorkspaceId(workspace.id)
+  }
 
-  setUser(authenticatedUser)
-  setWorkspaceId(workspace.id)
-}
+  const handleLogout = async () => {
+    try {
+      await logoutUser()
+    } catch (error) {
+      console.error('Sign-out request failed:', error)
+    } finally {
+      resetSessionState()
+    }
+  }
 
-  const handleLogout = () => {
-  sessionStorage.removeItem('nexus_user')
-  sessionStorage.removeItem('nexus_token')
-  sessionStorage.removeItem('nexus_workspace_id')
+  if (restoringSession) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#08090d] text-gray-400">
+        <div className="flex items-center gap-3 text-sm">
+          <Loader2 size={18} className="animate-spin text-violet-400" />
+          Restoring your session...
+        </div>
+      </main>
+    )
+  }
 
-  setUser(null)
-  setWorkspaceId(null)
-  setSelectedDocumentId(null)
-}
   if (!user || !workspaceId) {
-  return <AuthPage onAuthenticated={handleAuthenticated} />
-}
+    return <AuthPage onAuthenticated={handleAuthenticated} />
+  }
 
   const connected = status === 'Connected'
 
@@ -108,7 +155,7 @@ const [workspaceId, setWorkspaceId] = useState<string | null>(
             </div>
 
             <button
-              onClick={handleLogout}
+              onClick={() => void handleLogout()}
               className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-sm transition hover:bg-white/10"
             >
               <LogOut size={16} />
@@ -212,22 +259,19 @@ const [workspaceId, setWorkspaceId] = useState<string | null>(
             </p>
           </div>
 
-          {workspaceId && (
-  <>
-    <DocumentUpload
-      workspaceId={workspaceId}
-      onUploadComplete={() => window.location.reload()}
-    />
+          <DocumentUpload
+            workspaceId={workspaceId}
+            onUploadComplete={() => setLibraryVersion((version) => version + 1)}
+          />
 
-    <div className="mt-8">
-      <DocumentLibrary
-        workspaceId={workspaceId}
-        selectedDocumentId={selectedDocumentId}
-        onSelectDocument={setSelectedDocumentId}
-      />
-    </div>
-  </>
-)}
+          <div className="mt-8">
+            <DocumentLibrary
+              key={libraryVersion}
+              workspaceId={workspaceId}
+              selectedDocumentId={selectedDocumentId}
+              onSelectDocument={setSelectedDocumentId}
+            />
+          </div>
         </section>
 
         {/* AI CHAT */}

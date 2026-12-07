@@ -1,4 +1,3 @@
-
 import { api } from './api'
 
 // Chat request
@@ -31,30 +30,15 @@ interface ChatApiResponse {
   data: ChatResponse
 }
 
-// Send authenticated chat request
+// Send authenticated chat request (token added by the api interceptor)
 export const sendChatMessage = async (
   request: ChatRequest
 ): Promise<ChatResponse> => {
-  const token = sessionStorage.getItem('nexus_token')
-
-  if (!token) {
-    throw new Error(
-      'Authentication token missing. Please log in again.'
-    )
-  }
-
-   const response = await api.post<ChatApiResponse>(
-    '/chat',
-    request,
-    {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-      // Local AI generation can take longer than the default 15 seconds,
-      // especially the first answer while the model loads.
-      timeout: 120000,
-    }
-  )
+  const response = await api.post<ChatApiResponse>('/chat', request, {
+    // Local AI generation can take longer than the default 15 seconds,
+    // especially the first answer while the model loads.
+    timeout: 120000,
+  })
 
   return response.data.data
 }
