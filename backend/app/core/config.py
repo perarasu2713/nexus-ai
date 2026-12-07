@@ -77,6 +77,8 @@ class Settings(BaseSettings):
     # Password reset
     password_reset_token_minutes: int = Field(default=30, ge=5, le=1440)
     password_reset_max_per_hour: int = Field(default=3, ge=1, le=20)
+    email_verification_token_hours: int = 24
+    email_verification_max_per_hour: int = 3
 
     @field_validator("database_url")
     @classmethod

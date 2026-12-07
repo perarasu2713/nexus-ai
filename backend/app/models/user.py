@@ -53,6 +53,8 @@ class User(Base):
         nullable=True,
     )
 
+    email_verified_at = Column(DateTime(timezone=True), nullable=True)
+
     # Timestamps
     created_at = Column(
         DateTime(timezone=True),

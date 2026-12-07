@@ -111,3 +111,51 @@ def send_password_reset_email(to: str, full_name: str, reset_link: str) -> None:
         )
     except Exception:
         logger.exception("Failed to send password reset email.")
+
+
+def send_verification_email(to: str, full_name: str, verify_link: str) -> None:
+    hours = settings.email_verification_token_hours
+    app_name = settings.app_name
+
+    text_body = (
+        f"Hello {full_name},\n\n"
+        f"Welcome to {app_name}. Please confirm your email address by opening "
+        f"this link (valid for {hours} hours, single use):\n\n"
+        f"{verify_link}\n\n"
+        f"If you did not create this account, you can ignore this email.\n"
+    )
+
+    safe_name = html.escape(full_name)
+    safe_link = html.escape(verify_link, quote=True)
+
+    html_body = f"""\
+<!doctype html>
+<html>
+  <body style="margin:0;padding:32px;background:#0b0b12;font-family:Arial,sans-serif;color:#e5e7eb;">
+    <div style="max-width:520px;margin:0 auto;background:#13131d;border:1px solid #26263a;border-radius:16px;padding:32px;">
+      <p style="margin:0 0 8px;font-size:12px;letter-spacing:2px;color:#a78bfa;">{html.escape(app_name)}</p>
+      <h1 style="margin:0 0 16px;font-size:22px;color:#ffffff;">Verify your email</h1>
+      <p style="margin:0 0 16px;line-height:1.6;">Hello {safe_name},</p>
+      <p style="margin:0 0 24px;line-height:1.6;">
+        Welcome to {html.escape(app_name)}. Please confirm your email address. This link is valid for {hours} hours and can be used once.
+      </p>
+      <a href="{safe_link}" style="display:inline-block;background:#7c3aed;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:10px;font-weight:bold;">
+        Verify email address
+      </a>
+      <p style="margin:24px 0 0;font-size:13px;line-height:1.6;color:#9ca3af;">
+        If you did not create this account, you can ignore this email.
+      </p>
+    </div>
+  </body>
+</html>
+"""
+
+    try:
+        send_email(
+            to=to,
+            subject=f"Verify your {app_name} email address",
+            text_body=text_body,
+            html_body=html_body,
+        )
+    except Exception:
+        logger.exception("Failed to send verification email.")
