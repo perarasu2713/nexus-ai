@@ -12,6 +12,7 @@ import {
   Loader2,
   KeyRound,
   MonitorSmartphone,
+  UserPlus,
 } from 'lucide-react'
 
 import { checkBackendHealth } from './services/api'
@@ -31,6 +32,7 @@ import SessionsDialog from './components/auth/SessionsDialog'
 import WorkspaceSwitcher, {
   rememberWorkspace,
 } from './components/workspaces/WorkspaceSwitcher'
+import InviteDialog from './components/invitations/InviteDialog'
 import type {
   WorkspaceRole,
   WorkspaceSummary,
@@ -43,6 +45,8 @@ function App() {
   const [user, setUser] = useState<AuthUser | null>(null)
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [workspaceRole, setWorkspaceRole] = useState<WorkspaceRole | null>(null)
+  const [workspaceName, setWorkspaceName] = useState('')
+  const [inviteOpen, setInviteOpen] = useState(false)
   const [restoringSession, setRestoringSession] = useState(true)
 
   const [status, setStatus] = useState('Checking...')
@@ -57,6 +61,8 @@ function App() {
     setUser(null)
     setWorkspaceId(null)
     setWorkspaceRole(null)
+    setWorkspaceName('')
+    setInviteOpen(false)
     setSelectedDocumentId(null)
     setChangePasswordOpen(false)
     setSessionsOpen(false)
@@ -125,6 +131,7 @@ function App() {
     (workspace: WorkspaceSummary) => {
       setWorkspaceId(workspace.id)
       setWorkspaceRole(workspace.role)
+      setWorkspaceName(workspace.name)
       setSelectedDocumentId(null)
       setLibraryVersion((version) => version + 1)
 
@@ -191,6 +198,16 @@ function App() {
               <p className="text-sm font-semibold">{user.full_name}</p>
               <p className="text-xs text-gray-500">{user.email}</p>
             </div>
+
+            {(workspaceRole === 'owner' || workspaceRole === 'admin') && (
+              <button
+                onClick={() => setInviteOpen(true)}
+                className="flex items-center gap-2 rounded-lg border border-violet-500/30 bg-violet-500/10 px-4 py-2 text-sm text-violet-200 transition hover:bg-violet-500/20"
+              >
+                <UserPlus size={16} />
+                Invite
+              </button>
+            )}
 
             <button
               onClick={() => setSessionsOpen(true)}
@@ -378,6 +395,16 @@ function App() {
           open={sessionsOpen}
           onClose={() => setSessionsOpen(false)}
         />
+
+        {(workspaceRole === 'owner' || workspaceRole === 'admin') && (
+          <InviteDialog
+            open={inviteOpen}
+            onClose={() => setInviteOpen(false)}
+            workspaceId={workspaceId}
+            workspaceName={workspaceName}
+            myRole={workspaceRole}
+          />
+        )}
 
         <footer className="mt-24 border-t border-white/10 pt-6 text-xs text-gray-600">
           NEXUS AI © 2026
