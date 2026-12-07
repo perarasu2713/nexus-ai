@@ -4,7 +4,15 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
 from fastapi.responses import JSONResponse
 from sqlalchemy import update
 from sqlalchemy.exc import SQLAlchemyError
@@ -17,8 +25,10 @@ from app.models.user import User
 from app.models.workspace import Workspace
 from app.schemas.auth import (
     ChangePasswordRequest,
+    ForgotPasswordRequest,
     LoginRequest,
     RegisterRequest,
+    ResetPasswordRequest,
 )
 from app.services.auth_service import (
     hash_password,
@@ -26,6 +36,14 @@ from app.services.auth_service import (
     create_access_token,
 )
 from app.services.audit_service import create_audit_log
+from app.services.email_service import send_password_reset_email
+from app.services.password_reset_service import (
+    ResetTokenInvalid,
+    consume_reset_token,
+    count_recent_requests,
+    create_reset_token,
+    invalidate_user_tokens,
+)
 from app.services.session_service import (
     RefreshTokenInvalid,
     RefreshTokenRace,
@@ -728,3 +746,173 @@ def change_password(
 
     _set_refresh_cookie(response, refresh_token)
     return payload
+
+
+FORGOT_PASSWORD_MESSAGE = (
+    "If an account exists for this email, a password reset link "
+    "has been sent."
+)
+
+
+@router.post("/forgot-password", status_code=status.HTTP_202_ACCEPTED)
+def forgot_password(
+    request: ForgotPasswordRequest,
+    http_request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    """
+    Start a password reset.
+
+    Always returns the same response, whether or not the email belongs
+    to an account, so it cannot be used to discover registered emails.
+    The email itself is sent in the background after the response.
+    """
+    client = _client_context(http_request)
+    generic_response = {"success": True, "message": FORGOT_PASSWORD_MESSAGE}
+
+    user = db.query(User).filter(
+        User.email == str(request.email).lower()
+    ).first()
+
+    try:
+        if user is None or not user.is_active:
+            create_audit_log(
+                db=db,
+                user_id=user.id if user else None,
+                action="user.password_reset_requested",
+                resource_type="user",
+                resource_id=user.id if user else None,
+                details={"outcome": "no_active_account", **client},
+            )
+            db.commit()
+            return generic_response
+
+        user_id = user.id
+        recipient_email = user.email
+        recipient_name = user.full_name
+
+        if count_recent_requests(db, user_id) >= settings.password_reset_max_per_hour:
+            create_audit_log(
+                db=db,
+                user_id=user_id,
+                action="user.password_reset_requested",
+                resource_type="user",
+                resource_id=user_id,
+                details={"outcome": "rate_limited", **client},
+            )
+            db.commit()
+            return generic_response
+
+        raw_token = create_reset_token(db, user_id, client["ip_address"])
+
+        create_audit_log(
+            db=db,
+            user_id=user_id,
+            action="user.password_reset_requested",
+            resource_type="user",
+            resource_id=user_id,
+            details={"outcome": "email_sent", **client},
+        )
+
+        db.commit()
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Password reset request failed.")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not process the request. Please try again.",
+        )
+
+    # The token goes in the URL fragment (#), which browsers never send
+    # to servers or include in Referer headers.
+    reset_link = (
+        f"{settings.frontend_base_url.rstrip('/')}"
+        f"/reset-password#token={raw_token}"
+    )
+
+    background_tasks.add_task(
+        send_password_reset_email,
+        recipient_email,
+        recipient_name,
+        reset_link,
+    )
+
+    return generic_response
+
+
+@router.post("/reset-password")
+def reset_password(
+    request: ResetPasswordRequest,
+    http_request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """
+    Finish a password reset with a valid, unused, unexpired token.
+
+    Sets the new password, clears any lockout, invalidates all other
+    reset links and ends every session on every device.
+    """
+    client = _client_context(http_request)
+
+    try:
+        token_row = consume_reset_token(db, request.token)
+
+        user = db.get(User, token_row.user_id)
+
+        if user is None or not user.is_active:
+            raise ResetTokenInvalid()
+
+        user_id = user.id
+
+        user.password_hash = hash_password(request.new_password)
+        user.failed_login_attempts = 0
+        user.locked_until = None
+
+        invalidate_user_tokens(db, user_id)
+
+        sessions_ended = revoke_all_user_sessions(
+            db, user_id, "password_reset"
+        )
+
+        create_audit_log(
+            db=db,
+            user_id=user_id,
+            action="user.password_reset_completed",
+            resource_type="user",
+            resource_id=user_id,
+            details={"sessions_ended": sessions_ended, **client},
+        )
+
+        db.commit()
+
+    except ResetTokenInvalid:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "This reset link is invalid or has expired. "
+                "Please request a new one."
+            ),
+        )
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Password reset failed.")
+        raise HTTPException(
+            status_code=500,
+            detail="Password reset failed. Please try again.",
+        )
+
+    # Any refresh cookie in this browser belongs to an ended session.
+    _clear_refresh_cookie(response)
+
+    return {
+        "success": True,
+        "message": (
+            "Your password has been reset. "
+            "Please sign in with your new password."
+        ),
+    }

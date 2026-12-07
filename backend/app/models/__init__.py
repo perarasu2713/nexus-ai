@@ -7,6 +7,7 @@ from app.models.conversation import Conversation
 from app.models.message import Message
 from app.models.audit_log import AuditLog
 from app.models.user_session import UserSession
+from app.models.password_reset_token import PasswordResetToken
 
 __all__ = [
     "User",
@@ -17,4 +18,5 @@ __all__ = [
     "Message",
     "AuditLog",
     "UserSession",
+    "PasswordResetToken",
 ]
