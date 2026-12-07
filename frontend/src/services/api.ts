@@ -18,6 +18,32 @@ export const api = axios.create({
 
 type RetriableRequest = InternalAxiosRequestConfig & { _retried?: boolean }
 
+/**
+ * Endpoints that must never trigger an automatic session refresh:
+ * they either work without a session, or are part of the refresh /
+ * sign-out flow itself (a 401 from them is a real answer, not an
+ * expired access token).
+ *
+ * Every other endpoint, including /auth/change-password and
+ * /auth/resend-verification, renews an expired access token and
+ * retries once.
+ */
+const NO_REFRESH_ENDPOINTS = new Set([
+  '/auth/login',
+  '/auth/register',
+  '/auth/refresh',
+  '/auth/logout',
+  '/auth/forgot-password',
+  '/auth/reset-password',
+  '/auth/verify-email',
+])
+
+const isNoRefreshEndpoint = (url: string | undefined): boolean => {
+  if (!url) return false
+  const path = url.split('?')[0].replace(/\/+$/, '')
+  return NO_REFRESH_ENDPOINTS.has(path)
+}
+
 // Attach the in-memory access token to every request.
 api.interceptors.request.use((config) => {
   const token = getAccessToken()
@@ -35,9 +61,13 @@ api.interceptors.response.use(
   async (error: AxiosError) => {
     const original = error.config as RetriableRequest | undefined
     const status = error.response?.status
-    const isAuthEndpoint = original?.url?.startsWith('/auth/') ?? false
 
-    if (status !== 401 || !original || original._retried || isAuthEndpoint) {
+    if (
+      status !== 401 ||
+      !original ||
+      original._retried ||
+      isNoRefreshEndpoint(original.url)
+    ) {
       return Promise.reject(error)
     }
 

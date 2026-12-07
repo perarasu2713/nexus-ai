@@ -1,5 +1,3 @@
-import axios from 'axios'
-
 import { api } from './api'
 import {
   refreshSession,
@@ -105,24 +103,11 @@ export interface ResendVerificationResponse extends MessageResponse {
   already_verified: boolean
 }
 
-/**
- * Send a new verification email to the signed-in user.
- *
- * The api client does not auto-refresh /auth/ URLs, so if the access
- * token has expired (401), renew the session once and retry.
- */
+/** Send a new verification email to the signed-in user. */
 export const resendVerification =
   async (): Promise<ResendVerificationResponse> => {
-    const send = () =>
-      api.post<ResendVerificationResponse>('/auth/resend-verification')
-
-    try {
-      return (await send()).data
-    } catch (error) {
-      if (axios.isAxiosError(error) && error.response?.status === 401) {
-        await refreshSession()
-        return (await send()).data
-      }
-      throw error
-    }
+    const response = await api.post<ResendVerificationResponse>(
+      '/auth/resend-verification'
+    )
+    return response.data
   }
