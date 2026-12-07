@@ -7,11 +7,14 @@ from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
 from app.models.document import Document
-from app.models.workspace import Workspace
 from app.models.user import User
 from app.schemas.chat import ChatRequest
 from app.services.rag_service import ask_question
 from app.core.security import get_current_user
+from app.core.workspace_access import (
+    get_default_workspace_id,
+    require_workspace_member,
+)
 from app.services.audit_service import create_audit_log
 
 logger = logging.getLogger(__name__)
@@ -75,27 +78,25 @@ def chat_with_documents(
     """
     Secure chat endpoint.
 
-    Only retrieves documents belonging to the
-    authenticated user's workspace.
+    Only retrieves documents from a workspace the user is a member of.
+    The workspace is the one named in the request, or the user's
+    default workspace if none is given.
     """
 
     # Captured once, so error handling never depends on expired ORM objects.
     user_id = current_user.id
 
-    # Step 1: Find the authenticated user's workspace
-    workspace = (
-        db.query(Workspace)
-        .filter(Workspace.owner_id == user_id)
-        .first()
-    )
+    # Step 1: Resolve the workspace and check membership
+    workspace_id = request.workspace_id or get_default_workspace_id(db, user_id)
 
-    if workspace is None:
+    if workspace_id is None:
         raise HTTPException(
             status_code=403,
             detail="No workspace is assigned to this account."
         )
 
-    workspace_id = workspace.id
+    # Asking questions only reads documents: any member may chat.
+    require_workspace_member(db, workspace_id, user_id, minimum_role="viewer")
 
     # Step 2: Validate selected document ownership
     document_id = None

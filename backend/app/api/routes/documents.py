@@ -17,8 +17,8 @@ from app.database import SessionLocal
 from app.models.document import Document
 from app.models.document_chunk import DocumentChunk
 from app.models.user import User
-from app.models.workspace import Workspace
 from app.core.security import get_current_user
+from app.core.workspace_access import require_workspace_member
 from app.services.document_processor import process_document
 from app.services.text_chunker import chunk_text
 from app.services.embedding_storage_service import store_document_chunks
@@ -119,16 +119,11 @@ def upload_document(
             detail="Only PDF and DOCX files are supported."
         )
 
-    workspace = db.get(Workspace, workspace_id)
-
-    if workspace is None or workspace.owner_id != current_user.id:
-        raise HTTPException(
-            status_code=404,
-            detail="Workspace not found or access denied."
-        )
-
     # Captured once, so error handling never depends on expired ORM objects.
     user_id = current_user.id
+
+    # Uploading changes the knowledge base: editors and above.
+    require_workspace_member(db, workspace_id, user_id, minimum_role="editor")
 
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -277,13 +272,8 @@ def list_documents(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    workspace = db.get(Workspace, workspace_id)
-
-    if workspace is None or workspace.owner_id != current_user.id:
-        raise HTTPException(
-            status_code=404,
-            detail="Workspace not found or access denied."
-        )
+    # Any member may see the workspace's documents.
+    require_workspace_member(db, workspace_id, current_user.id, minimum_role="viewer")
 
     documents = (
         db.query(Document)

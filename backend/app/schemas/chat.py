@@ -1,6 +1,7 @@
 
 from pydantic import BaseModel, Field
 from typing import Optional
+from uuid import UUID
 
 
 class ChatRequest(BaseModel):
@@ -9,6 +10,7 @@ class ChatRequest(BaseModel):
         min_length=1,
         max_length=2000,
         description="User question about uploaded documents"
+        
     )
 
     document_id: Optional[str] = Field(
@@ -22,3 +24,7 @@ class ChatRequest(BaseModel):
         le=10,
         description="Number of relevant document chunks to retrieve"
     )
+
+    workspace_id: UUID | None = None
+
+    
