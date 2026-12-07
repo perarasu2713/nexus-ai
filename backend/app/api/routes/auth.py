@@ -23,6 +23,7 @@ from app.core.security import get_current_user
 from app.database import SessionLocal
 from app.models.user import User
 from app.models.workspace import Workspace
+from app.models.workspace_member import WorkspaceMember
 from app.schemas.auth import (
     ChangePasswordRequest,
     ForgotPasswordRequest,
@@ -210,6 +211,15 @@ def _get_or_create_workspace(db: Session, user: User) -> Workspace:
         db.add(workspace)
         db.flush()
 
+        db.add(
+            WorkspaceMember(
+                workspace_id=workspace.id,
+                user_id=user.id,
+                role="owner",
+            )
+        )
+        db.flush()
+
     return workspace
 
 
@@ -342,6 +352,16 @@ def register_user(
         )
 
         db.add(workspace)
+        db.flush()
+
+        # The creator is the workspace's owner member.
+        db.add(
+            WorkspaceMember(
+                workspace_id=workspace.id,
+                user_id=user.id,
+                role="owner",
+            )
+        )
         db.flush()
 
         user_session, refresh_token = create_session(

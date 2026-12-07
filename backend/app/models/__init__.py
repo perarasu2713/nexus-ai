@@ -9,6 +9,7 @@ from app.models.audit_log import AuditLog
 from app.models.user_session import UserSession
 from app.models.password_reset_token import PasswordResetToken
 from app.models.email_verification_token import EmailVerificationToken
+from app.models.workspace_member import WorkspaceMember
 
 __all__ = [
     "User",
@@ -21,4 +22,5 @@ __all__ = [
     "UserSession",
     "PasswordResetToken",
     "EmailVerificationToken",
+    "WorkspaceMember",
 ]
