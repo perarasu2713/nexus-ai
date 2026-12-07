@@ -1,9 +1,12 @@
 import logging
+import math
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse
+from sqlalchemy import update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -40,6 +43,12 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 USER_AGENT_MAX_LENGTH = 255
 SESSION_ENDED_MESSAGE = "Your session has ended. Please sign in again."
+INVALID_CREDENTIALS_MESSAGE = "Invalid email or password."
+
+# A real bcrypt hash used only to spend the same time on unknown emails
+# as on real accounts, so response time does not reveal which emails
+# are registered.
+_DUMMY_PASSWORD_HASH = hash_password("nexus-ai-timing-equalizer-1")
 
 
 def get_db():
@@ -74,22 +83,26 @@ def _record_failed_login(
     http_request: Request,
     reason: str,
     user_id: UUID | None = None,
+    action: str = "user.login_failed",
+    extra: dict[str, Any] | None = None,
 ) -> None:
     """
-    Persist a user.login_failed event.
+    Persist a failed or blocked sign-in event, together with any
+    pending lockout counter changes in the same transaction.
 
-    The failed login must still return its original 401/403 response,
+    The failed login must still return its original error response,
     so an audit write failure is logged and never masks that error.
     """
     try:
         create_audit_log(
             db=db,
             user_id=user_id,
-            action="user.login_failed",
+            action=action,
             resource_type="user",
             resource_id=user_id,
             details={
                 "reason": reason,
+                **(extra or {}),
                 **_client_context(http_request),
             },
         )
@@ -97,7 +110,52 @@ def _record_failed_login(
 
     except SQLAlchemyError:
         db.rollback()
-        logger.exception("Failed to record user.login_failed audit event.")
+        logger.exception("Failed to record %s audit event.", action)
+
+
+def _register_failed_attempt(
+    db: Session,
+    user_id: UUID,
+    now: datetime,
+) -> tuple[int, datetime | None]:
+    """
+    Count a wrong password atomically. Lock the account when the limit
+    is reached. Returns (attempts, locked_until). Does not commit.
+    """
+    attempts = db.execute(
+        update(User)
+        .where(User.id == user_id)
+        .values(failed_login_attempts=User.failed_login_attempts + 1)
+        .returning(User.failed_login_attempts)
+    ).scalar_one()
+
+    if attempts < settings.max_failed_login_attempts:
+        return attempts, None
+
+    locked_until = now + timedelta(minutes=settings.account_lockout_minutes)
+
+    db.execute(
+        update(User)
+        .where(User.id == user_id)
+        .values(failed_login_attempts=0, locked_until=locked_until)
+    )
+
+    return attempts, locked_until
+
+
+def _account_locked_error(locked_until: datetime, now: datetime) -> HTTPException:
+    seconds = max(1, int((locked_until - now).total_seconds()))
+    minutes = math.ceil(seconds / 60)
+    unit = "minute" if minutes == 1 else "minutes"
+
+    return HTTPException(
+        status_code=429,
+        detail=(
+            "Too many failed sign-in attempts. "
+            f"Try again in {minutes} {unit}."
+        ),
+        headers={"Retry-After": str(seconds)},
+    )
 
 
 def _issue_access_token(user_id: UUID, family_id: UUID) -> str:
@@ -307,6 +365,9 @@ def login_user(
     # Same public error message for both cases, so the API does not
     # reveal whether an email address is registered.
     if user is None:
+        # Spend the same bcrypt time as for a real account.
+        verify_password(request.password, _DUMMY_PASSWORD_HASH)
+
         _record_failed_login(
             db=db,
             http_request=http_request,
@@ -314,21 +375,53 @@ def login_user(
         )
         raise HTTPException(
             status_code=401,
-            detail="Invalid email or password.",
+            detail=INVALID_CREDENTIALS_MESSAGE,
         )
 
     user_id = user.id
+    now = datetime.now(timezone.utc)
+
+    # While locked, the password is not even checked, so guessing
+    # cannot continue during the lockout.
+    if user.locked_until is not None and user.locked_until > now:
+        locked_until = user.locked_until
+
+        _record_failed_login(
+            db=db,
+            http_request=http_request,
+            reason="account_locked",
+            user_id=user_id,
+            action="user.login_blocked",
+        )
+        raise _account_locked_error(locked_until, now)
 
     if not verify_password(request.password, user.password_hash):
+        attempts, locked_until = _register_failed_attempt(db, user_id, now)
+
+        if locked_until is not None:
+            _record_failed_login(
+                db=db,
+                http_request=http_request,
+                reason="too_many_failed_attempts",
+                user_id=user_id,
+                action="user.locked",
+                extra={
+                    "failed_attempts": attempts,
+                    "locked_until": locked_until.isoformat(),
+                },
+            )
+            raise _account_locked_error(locked_until, now)
+
         _record_failed_login(
             db=db,
             http_request=http_request,
             reason="wrong_credentials",
             user_id=user_id,
+            extra={"failed_attempts": attempts},
         )
         raise HTTPException(
             status_code=401,
-            detail="Invalid email or password.",
+            detail=INVALID_CREDENTIALS_MESSAGE,
         )
 
     if not user.is_active:
@@ -346,6 +439,11 @@ def login_user(
     client = _client_context(http_request)
 
     try:
+        # A successful sign-in clears the failed-attempt counter.
+        if user.failed_login_attempts or user.locked_until is not None:
+            user.failed_login_attempts = 0
+            user.locked_until = None
+
         workspace = _get_or_create_workspace(db, user)
 
         user_session, refresh_token = create_session(

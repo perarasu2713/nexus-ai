@@ -1,10 +1,10 @@
-
 import uuid
 
 from sqlalchemy import (
     Boolean,
     Column,
     DateTime,
+    Integer,
     String,
     func,
 )
@@ -38,6 +38,20 @@ class User(Base):
 
     # Account status
     is_active = Column(Boolean, default=True, nullable=False)
+
+    # Account lockout: consecutive wrong passwords, and the time until
+    # which sign-in is blocked after too many of them.
+    failed_login_attempts = Column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+
+    locked_until = Column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
 
     # Timestamps
     created_at = Column(

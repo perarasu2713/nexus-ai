@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     # token used within this window is treated as a race, not theft.
     refresh_reuse_grace_seconds: int = Field(default=30, ge=0, le=300)
 
+    # Account lockout after repeated wrong passwords
+    max_failed_login_attempts: int = Field(default=5, ge=3, le=20)
+    account_lockout_minutes: int = Field(default=15, ge=1, le=1440)
+
     # Frontend origins allowed by CORS
     cors_origins: list[str] = ["http://localhost:5173"]
 
