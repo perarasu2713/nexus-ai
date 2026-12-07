@@ -25,6 +25,7 @@ import DocumentLibrary from './components/documents/DocumentLibrary'
 import DocumentUpload from './components/documents/DocumentUpload'
 import AuthPage from './components/auth/AuthPage'
 import ChangePasswordDialog from './components/auth/ChangePasswordDialog'
+import EmailVerificationBanner from './components/auth/EmailVerificationBanner'
 
 // Keys used by the previous sessionStorage-based login. Removed on start.
 const LEGACY_STORAGE_KEYS = ['nexus_user', 'nexus_token', 'nexus_workspace_id']
@@ -175,6 +176,18 @@ function App() {
             </button>
           </div>
         </header>
+
+        {/* EMAIL VERIFICATION */}
+        {!user.email_verified && (
+          <EmailVerificationBanner
+            email={user.email}
+            onVerified={() =>
+              setUser((current) =>
+                current ? { ...current, email_verified: true } : current
+              )
+            }
+          />
+        )}
 
         {/* HERO SECTION */}
         <section className="mt-20 max-w-3xl">
