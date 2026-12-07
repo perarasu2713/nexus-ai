@@ -39,10 +39,18 @@ class Settings(BaseSettings):
     # Database
     database_url: str = Field(min_length=1)
 
-    # Authentication
+    # Authentication: short-lived access token (kept in browser memory)
     jwt_secret_key: SecretStr = Field(min_length=32)
     jwt_algorithm: Literal["HS256"] = "HS256"
-    access_token_expire_minutes: int = Field(default=30, ge=5, le=1440)
+    access_token_expire_minutes: int = Field(default=15, ge=5, le=1440)
+
+    # Authentication: rotating refresh token (HttpOnly cookie)
+    refresh_token_expire_days: int = Field(default=7, ge=1, le=90)
+    refresh_cookie_name: str = "nexus_refresh"
+    refresh_cookie_path: str = "/api/v1/auth"
+    # Two browser tabs can refresh at the same moment. A just-rotated
+    # token used within this window is treated as a race, not theft.
+    refresh_reuse_grace_seconds: int = Field(default=30, ge=0, le=300)
 
     # Frontend origins allowed by CORS
     cors_origins: list[str] = ["http://localhost:5173"]
@@ -58,6 +66,11 @@ class Settings(BaseSettings):
             return value.replace("postgresql://", "postgresql+psycopg://", 1)
 
         return value
+
+    @property
+    def cookie_secure(self) -> bool:
+        """Cookies require HTTPS everywhere except local development."""
+        return self.environment != "development"
 
 
 @lru_cache

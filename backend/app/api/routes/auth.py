@@ -2,10 +2,12 @@ import logging
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.database import SessionLocal
 from app.models.user import User
 from app.models.workspace import Workspace
@@ -16,12 +18,22 @@ from app.services.auth_service import (
     create_access_token,
 )
 from app.services.audit_service import create_audit_log
+from app.services.session_service import (
+    RefreshTokenInvalid,
+    RefreshTokenRace,
+    RefreshTokenReused,
+    create_session,
+    end_session_by_token,
+    revoke_session_family,
+    rotate_session,
+)
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 USER_AGENT_MAX_LENGTH = 255
+SESSION_ENDED_MESSAGE = "Your session has ended. Please sign in again."
 
 
 def get_db():
@@ -31,6 +43,10 @@ def get_db():
     finally:
         db.close()
 
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
 
 def _client_context(http_request: Request) -> dict[str, Any]:
     """
@@ -78,10 +94,120 @@ def _record_failed_login(
         logger.exception("Failed to record user.login_failed audit event.")
 
 
+def _issue_access_token(user_id: UUID, family_id: UUID) -> str:
+    """Short-lived access token bound to a server-side session family."""
+    return create_access_token(
+        {
+            "sub": str(user_id),
+            "sid": str(family_id),
+            "type": "access",
+        }
+    )
+
+
+def _get_or_create_workspace(db: Session, user: User) -> Workspace:
+    """Return the user's oldest owned workspace, creating one if needed."""
+    workspace = (
+        db.query(Workspace)
+        .filter(Workspace.owner_id == user.id)
+        .order_by(Workspace.created_at.asc())
+        .first()
+    )
+
+    if workspace is None:
+        workspace = Workspace(
+            name=f"{user.full_name}'s Workspace",
+            description="Personal NEXUS AI knowledge workspace.",
+            owner_id=user.id,
+        )
+        db.add(workspace)
+        db.flush()
+
+    return workspace
+
+
+def _auth_payload(
+    message: str,
+    access_token: str,
+    user: User,
+    workspace: Workspace,
+) -> dict[str, Any]:
+    """Response body shared by register, login and refresh."""
+    return {
+        "success": True,
+        "message": message,
+        "data": {
+            "access_token": access_token,
+            "token_type": "bearer",
+            "expires_in": settings.access_token_expire_minutes * 60,
+            "user": {
+                "id": str(user.id),
+                "full_name": user.full_name,
+                "email": user.email,
+                "is_active": user.is_active,
+            },
+            "workspace": {
+                "id": str(workspace.id),
+                "name": workspace.name,
+            },
+        },
+    }
+
+
+def _set_refresh_cookie(response: Response, raw_token: str) -> None:
+    response.set_cookie(
+        key=settings.refresh_cookie_name,
+        value=raw_token,
+        max_age=settings.refresh_token_expire_days * 24 * 60 * 60,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="strict",
+        path=settings.refresh_cookie_path,
+    )
+
+
+def _clear_refresh_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=settings.refresh_cookie_name,
+        httponly=True,
+        secure=settings.cookie_secure,
+        samesite="strict",
+        path=settings.refresh_cookie_path,
+    )
+
+
+def _auth_error(
+    status_code: int,
+    detail: str,
+    clear_cookie: bool = True,
+) -> JSONResponse:
+    """
+    Error response that can also clear the refresh cookie.
+
+    (Cookies set on an injected Response are discarded when an
+    HTTPException is raised, so errors that must clear the cookie
+    return a JSONResponse instead.)
+    """
+    error_response = JSONResponse(
+        status_code=status_code,
+        content={"detail": detail},
+    )
+
+    if clear_cookie:
+        _clear_refresh_cookie(error_response)
+
+    return error_response
+
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 def register_user(
     request: RegisterRequest,
     http_request: Request,
+    response: Response,
     db: Session = Depends(get_db),
 ):
     email = str(request.email).lower()
@@ -95,6 +221,8 @@ def register_user(
             status_code=409,
             detail="An account with this email already exists.",
         )
+
+    client = _client_context(http_request)
 
     try:
         user = User(
@@ -114,12 +242,17 @@ def register_user(
         )
 
         db.add(workspace)
-
-        # Assigns workspace.id so the audit entry can reference it.
         db.flush()
 
-        # Recorded in the same transaction as the user and workspace:
-        # either all three are saved, or none are.
+        user_session, refresh_token = create_session(
+            db,
+            user_id=user.id,
+            ip_address=client["ip_address"],
+            user_agent=client["user_agent"],
+        )
+        family_id = user_session.family_id
+
+        # User, workspace, session and audit entry are saved together.
         create_audit_log(
             db=db,
             user_id=user.id,
@@ -128,35 +261,19 @@ def register_user(
             resource_id=user.id,
             details={
                 "workspace_id": str(workspace.id),
-                **_client_context(http_request),
+                "session_family_id": str(family_id),
+                **client,
             },
         )
 
+        payload = _auth_payload(
+            "Account and workspace created successfully.",
+            _issue_access_token(user.id, family_id),
+            user,
+            workspace,
+        )
+
         db.commit()
-
-        db.refresh(user)
-        db.refresh(workspace)
-
-        token = create_access_token({"sub": str(user.id)})
-
-        return {
-            "success": True,
-            "message": "Account and workspace created successfully.",
-            "data": {
-                "access_token": token,
-                "token_type": "bearer",
-                "user": {
-                    "id": str(user.id),
-                    "full_name": user.full_name,
-                    "email": user.email,
-                    "is_active": user.is_active,
-                },
-                "workspace": {
-                    "id": str(workspace.id),
-                    "name": workspace.name,
-                },
-            },
-        }
 
     except Exception:
         db.rollback()
@@ -166,11 +283,15 @@ def register_user(
             detail="Account registration failed.",
         )
 
+    _set_refresh_cookie(response, refresh_token)
+    return payload
+
 
 @router.post("/login")
 def login_user(
     request: LoginRequest,
     http_request: Request,
+    response: Response,
     db: Session = Depends(get_db),
 ):
     user = db.query(User).filter(
@@ -216,44 +337,26 @@ def login_user(
             detail="This account is inactive.",
         )
 
+    client = _client_context(http_request)
+
     try:
-        workspace = (
-            db.query(Workspace)
-            .filter(Workspace.owner_id == user_id)
-            .order_by(Workspace.created_at.asc())
-            .first()
+        workspace = _get_or_create_workspace(db, user)
+
+        user_session, refresh_token = create_session(
+            db,
+            user_id=user_id,
+            ip_address=client["ip_address"],
+            user_agent=client["user_agent"],
         )
-
-        if workspace is None:
-            workspace = Workspace(
-                name=f"{user.full_name}'s Workspace",
-                description="Personal NEXUS AI knowledge workspace.",
-                owner_id=user_id,
-            )
-            db.add(workspace)
-            db.flush()
-
-        token = create_access_token({"sub": str(user_id)})
+        family_id = user_session.family_id
 
         # Build the response before commit, while attributes are loaded.
-        response = {
-            "success": True,
-            "message": "Login successful.",
-            "data": {
-                "access_token": token,
-                "token_type": "bearer",
-                "user": {
-                    "id": str(user_id),
-                    "full_name": user.full_name,
-                    "email": user.email,
-                    "is_active": user.is_active,
-                },
-                "workspace": {
-                    "id": str(workspace.id),
-                    "name": workspace.name,
-                },
-            },
-        }
+        payload = _auth_payload(
+            "Login successful.",
+            _issue_access_token(user_id, family_id),
+            user,
+            workspace,
+        )
 
         create_audit_log(
             db=db,
@@ -263,14 +366,12 @@ def login_user(
             resource_id=user_id,
             details={
                 "workspace_id": str(workspace.id),
-                **_client_context(http_request),
+                "session_family_id": str(family_id),
+                **client,
             },
         )
 
-        # Saves the audit entry (and a newly created workspace, if any).
         db.commit()
-
-        return response
 
     except SQLAlchemyError:
         db.rollback()
@@ -279,3 +380,150 @@ def login_user(
             status_code=500,
             detail="Login failed. Please try again.",
         )
+
+    _set_refresh_cookie(response, refresh_token)
+    return payload
+
+
+@router.post("/refresh")
+def refresh_session(
+    http_request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+):
+    """
+    Exchange the refresh cookie for a new access token.
+
+    The refresh token is rotated on every call. Reusing an old token
+    after the grace window ends the whole session family.
+    """
+    raw_token = http_request.cookies.get(settings.refresh_cookie_name)
+
+    if not raw_token:
+        return _auth_error(401, SESSION_ENDED_MESSAGE)
+
+    client = _client_context(http_request)
+
+    try:
+        new_session, new_refresh_token = rotate_session(
+            db,
+            raw_token,
+            ip_address=client["ip_address"],
+            user_agent=client["user_agent"],
+        )
+        family_id = new_session.family_id
+
+        user = db.get(User, new_session.user_id)
+
+        if user is None or not user.is_active:
+            db.rollback()
+            revoke_session_family(db, family_id, "account_inactive")
+            db.commit()
+            return _auth_error(401, SESSION_ENDED_MESSAGE)
+
+        workspace = _get_or_create_workspace(db, user)
+
+        payload = _auth_payload(
+            "Session refreshed.",
+            _issue_access_token(user.id, family_id),
+            user,
+            workspace,
+        )
+
+        db.commit()
+
+    except RefreshTokenRace:
+        # Another tab refreshed a moment ago; the browser already holds
+        # the new cookie. Keep it and let the client retry.
+        db.rollback()
+        return _auth_error(
+            409,
+            "Session refresh already in progress. Please retry.",
+            clear_cookie=False,
+        )
+
+    except RefreshTokenReused as error:
+        # The family revocation is pending in this transaction.
+        try:
+            create_audit_log(
+                db=db,
+                user_id=error.user_id,
+                action="session.reuse_detected",
+                resource_type="user",
+                resource_id=error.user_id,
+                details={
+                    "session_family_id": str(error.family_id),
+                    **client,
+                },
+            )
+            db.commit()
+
+        except SQLAlchemyError:
+            db.rollback()
+            logger.exception("Failed to end a reused session family.")
+
+        logger.warning(
+            "Refresh token reuse detected for user %s; session family ended.",
+            error.user_id,
+        )
+        return _auth_error(401, SESSION_ENDED_MESSAGE)
+
+    except RefreshTokenInvalid:
+        db.rollback()
+        return _auth_error(401, SESSION_ENDED_MESSAGE)
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Session refresh failed.")
+        return _auth_error(
+            500,
+            "Could not refresh the session. Please try again.",
+            clear_cookie=False,
+        )
+
+    _set_refresh_cookie(response, new_refresh_token)
+    return payload
+
+
+@router.post("/logout")
+def logout_user(
+    http_request: Request,
+    db: Session = Depends(get_db),
+):
+    """
+    End the current session on the server and clear the refresh cookie.
+
+    Works even when the access token has already expired. Safe to call
+    more than once.
+    """
+    raw_token = http_request.cookies.get(settings.refresh_cookie_name)
+
+    try:
+        if raw_token:
+            ended_session = end_session_by_token(db, raw_token, "logout")
+
+            if ended_session is not None:
+                create_audit_log(
+                    db=db,
+                    user_id=ended_session.user_id,
+                    action="user.logout",
+                    resource_type="user",
+                    resource_id=ended_session.user_id,
+                    details={
+                        "session_family_id": str(ended_session.family_id),
+                        **_client_context(http_request),
+                    },
+                )
+
+            db.commit()
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Logout failed.")
+        return _auth_error(500, "Sign-out failed. Please try again.")
+
+    logout_response = JSONResponse(
+        content={"success": True, "message": "Signed out."}
+    )
+    _clear_refresh_cookie(logout_response)
+    return logout_response
