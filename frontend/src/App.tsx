@@ -11,6 +11,7 @@ import {
   LogOut,
   Loader2,
   KeyRound,
+  MonitorSmartphone,
 } from 'lucide-react'
 
 import { checkBackendHealth } from './services/api'
@@ -26,6 +27,7 @@ import DocumentUpload from './components/documents/DocumentUpload'
 import AuthPage from './components/auth/AuthPage'
 import ChangePasswordDialog from './components/auth/ChangePasswordDialog'
 import EmailVerificationBanner from './components/auth/EmailVerificationBanner'
+import SessionsDialog from './components/auth/SessionsDialog'
 
 // Keys used by the previous sessionStorage-based login. Removed on start.
 const LEGACY_STORAGE_KEYS = ['nexus_user', 'nexus_token', 'nexus_workspace_id']
@@ -41,12 +43,14 @@ function App() {
     useState<string | null>(null)
   const [libraryVersion, setLibraryVersion] = useState(0)
   const [changePasswordOpen, setChangePasswordOpen] = useState(false)
+  const [sessionsOpen, setSessionsOpen] = useState(false)
 
   const resetSessionState = () => {
     setUser(null)
     setWorkspaceId(null)
     setSelectedDocumentId(null)
     setChangePasswordOpen(false)
+    setSessionsOpen(false)
   }
 
   // Restore the session from the refresh cookie after a page reload.
@@ -158,6 +162,14 @@ function App() {
               <p className="text-sm font-semibold">{user.full_name}</p>
               <p className="text-xs text-gray-500">{user.email}</p>
             </div>
+
+            <button
+              onClick={() => setSessionsOpen(true)}
+              className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-sm transition hover:bg-white/10"
+            >
+              <MonitorSmartphone size={16} />
+              Sessions
+            </button>
 
             <button
               onClick={() => setChangePasswordOpen(true)}
@@ -320,6 +332,11 @@ function App() {
         <ChangePasswordDialog
           open={changePasswordOpen}
           onClose={() => setChangePasswordOpen(false)}
+        />
+
+        <SessionsDialog
+          open={sessionsOpen}
+          onClose={() => setSessionsOpen(false)}
         />
 
         <footer className="mt-24 border-t border-white/10 pt-6 text-xs text-gray-600">
