@@ -1,4 +1,3 @@
-
 import { useState } from 'react'
 import { Sparkles, Bot, RotateCcw } from 'lucide-react'
 
@@ -15,12 +14,15 @@ interface Message {
 }
 
 interface ChatWindowProps {
+  /** The workspace whose documents the assistant may search. */
+  workspaceId: string
   selectedDocumentId?: string | null
 }
 
 export default function ChatWindow({
+  workspaceId,
   selectedDocumentId = null,
-}: ChatWindowProps)  {
+}: ChatWindowProps) {
   const [messages, setMessages] = useState<Message[]>([])
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState('')
@@ -39,9 +41,10 @@ export default function ChatWindow({
     try {
       const response = await sendChatMessage({
         question,
+        workspace_id: workspaceId,
         document_id: selectedDocumentId || undefined,
         top_k: 3,
-    })
+      })
 
       const assistantMessage: Message = {
         id: crypto.randomUUID(),

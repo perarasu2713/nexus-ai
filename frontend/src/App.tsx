@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   BrainCircuit,
   Server,
@@ -28,6 +28,13 @@ import AuthPage from './components/auth/AuthPage'
 import ChangePasswordDialog from './components/auth/ChangePasswordDialog'
 import EmailVerificationBanner from './components/auth/EmailVerificationBanner'
 import SessionsDialog from './components/auth/SessionsDialog'
+import WorkspaceSwitcher, {
+  rememberWorkspace,
+} from './components/workspaces/WorkspaceSwitcher'
+import type {
+  WorkspaceRole,
+  WorkspaceSummary,
+} from './services/workspaceService'
 
 // Keys used by the previous sessionStorage-based login. Removed on start.
 const LEGACY_STORAGE_KEYS = ['nexus_user', 'nexus_token', 'nexus_workspace_id']
@@ -35,6 +42,7 @@ const LEGACY_STORAGE_KEYS = ['nexus_user', 'nexus_token', 'nexus_workspace_id']
 function App() {
   const [user, setUser] = useState<AuthUser | null>(null)
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
+  const [workspaceRole, setWorkspaceRole] = useState<WorkspaceRole | null>(null)
   const [restoringSession, setRestoringSession] = useState(true)
 
   const [status, setStatus] = useState('Checking...')
@@ -48,6 +56,7 @@ function App() {
   const resetSessionState = () => {
     setUser(null)
     setWorkspaceId(null)
+    setWorkspaceRole(null)
     setSelectedDocumentId(null)
     setChangePasswordOpen(false)
     setSessionsOpen(false)
@@ -111,6 +120,19 @@ function App() {
     setWorkspaceId(workspace.id)
   }
 
+  // Switching workspace: documents, selection and chat all follow it.
+  const handleSelectWorkspace = useCallback(
+    (workspace: WorkspaceSummary) => {
+      setWorkspaceId(workspace.id)
+      setWorkspaceRole(workspace.role)
+      setSelectedDocumentId(null)
+      setLibraryVersion((version) => version + 1)
+
+      if (user) rememberWorkspace(user.id, workspace.id)
+    },
+    [user]
+  )
+
   const handleLogout = async () => {
     try {
       await logoutUser()
@@ -157,7 +179,14 @@ function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4">
+            <WorkspaceSwitcher
+              key={user.id}
+              userId={user.id}
+              currentWorkspaceId={workspaceId}
+              onSelect={handleSelectWorkspace}
+            />
+
             <div className="text-right">
               <p className="text-sm font-semibold">{user.full_name}</p>
               <p className="text-xs text-gray-500">{user.email}</p>
@@ -296,14 +325,21 @@ function App() {
             </p>
           </div>
 
-          <DocumentUpload
-            workspaceId={workspaceId}
-            onUploadComplete={() => setLibraryVersion((version) => version + 1)}
-          />
+          {workspaceRole === 'viewer' ? (
+            <p className="rounded-xl border border-white/10 bg-white/[0.03] px-5 py-4 text-sm text-gray-400">
+              You have view-only access to this workspace. Ask an admin for
+              editor access to upload documents.
+            </p>
+          ) : (
+            <DocumentUpload
+              workspaceId={workspaceId}
+              onUploadComplete={() => setLibraryVersion((version) => version + 1)}
+            />
+          )}
 
           <div className="mt-8">
             <DocumentLibrary
-              key={libraryVersion}
+              key={`${workspaceId}:${libraryVersion}`}
               workspaceId={workspaceId}
               selectedDocumentId={selectedDocumentId}
               onSelectDocument={setSelectedDocumentId}
@@ -326,7 +362,11 @@ function App() {
             </p>
           </div>
 
-          <ChatWindow selectedDocumentId={selectedDocumentId} />
+          <ChatWindow
+            key={workspaceId}
+            workspaceId={workspaceId}
+            selectedDocumentId={selectedDocumentId}
+          />
         </section>
 
         <ChangePasswordDialog

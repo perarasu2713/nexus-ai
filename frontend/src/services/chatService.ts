@@ -3,6 +3,8 @@ import { api } from './api'
 // Chat request
 export interface ChatRequest {
   question: string
+  /** Workspace to search. Always sent by the app. */
+  workspace_id?: string
   document_id?: string
   top_k?: number
 }
