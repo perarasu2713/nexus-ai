@@ -10,6 +10,7 @@ from app.api.routes.audit import router as audit_router
 from app.api.routes.account_sessions import router as account_sessions_router
 from app.api.routes.workspaces import router as workspaces_router
 from app.api.routes.invitations import router as invitations_router
+from app.api.routes.members import router as members_router
 
 app = FastAPI(
     title=settings.app_name,
@@ -60,6 +61,13 @@ app.include_router(
     tags=["Invitations"]
 )
 
+app.include_router(
+    members_router,
+    prefix="/api/v1",
+    tags=["Members"]
+)
+
+
 # Frontend communication
 app.add_middleware(
     CORSMiddleware,
@@ -68,6 +76,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"]
 )
+
 
 
 @app.get("/")

@@ -13,6 +13,7 @@ import {
   KeyRound,
   MonitorSmartphone,
   UserPlus,
+  Users,
 } from 'lucide-react'
 
 import { checkBackendHealth } from './services/api'
@@ -33,6 +34,7 @@ import WorkspaceSwitcher, {
   rememberWorkspace,
 } from './components/workspaces/WorkspaceSwitcher'
 import InviteDialog from './components/invitations/InviteDialog'
+import MembersDialog from './components/workspaces/MembersDialog'
 import type {
   WorkspaceRole,
   WorkspaceSummary,
@@ -47,6 +49,7 @@ function App() {
   const [workspaceRole, setWorkspaceRole] = useState<WorkspaceRole | null>(null)
   const [workspaceName, setWorkspaceName] = useState('')
   const [inviteOpen, setInviteOpen] = useState(false)
+  const [membersOpen, setMembersOpen] = useState(false)
   const [restoringSession, setRestoringSession] = useState(true)
 
   const [status, setStatus] = useState('Checking...')
@@ -63,6 +66,7 @@ function App() {
     setWorkspaceRole(null)
     setWorkspaceName('')
     setInviteOpen(false)
+    setMembersOpen(false)
     setSelectedDocumentId(null)
     setChangePasswordOpen(false)
     setSessionsOpen(false)
@@ -198,6 +202,14 @@ function App() {
               <p className="text-sm font-semibold">{user.full_name}</p>
               <p className="text-xs text-gray-500">{user.email}</p>
             </div>
+
+            <button
+              onClick={() => setMembersOpen(true)}
+              className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-sm transition hover:bg-white/10"
+            >
+              <Users size={16} />
+              Members
+            </button>
 
             {(workspaceRole === 'owner' || workspaceRole === 'admin') && (
               <button
@@ -394,6 +406,18 @@ function App() {
         <SessionsDialog
           open={sessionsOpen}
           onClose={() => setSessionsOpen(false)}
+        />
+
+        <MembersDialog
+          open={membersOpen}
+          onClose={() => setMembersOpen(false)}
+          workspaceId={workspaceId}
+          workspaceName={workspaceName}
+          onLeft={() => {
+            // Forget the left workspace and reload into the default one.
+            if (user) rememberWorkspace(user.id, '')
+            window.location.assign('/')
+          }}
         />
 
         {(workspaceRole === 'owner' || workspaceRole === 'admin') && (
