@@ -1,4 +1,3 @@
-
 import { useState, type FormEvent } from 'react'
 import {
   BrainCircuit,
@@ -18,6 +17,8 @@ import {
   registerUser,
   type AuthUser,
 } from '../../services/authService'
+import { getErrorMessage } from '../../utils/apiError'
+import { PASSWORD_HINT, validatePassword } from '../../utils/passwordPolicy'
 
 interface AuthPageProps {
   onAuthenticated: (
@@ -47,14 +48,19 @@ function AuthPage({ onAuthenticated }: AuthPageProps) {
       return
     }
 
-    if (password.length < 8) {
-      setError('Password must contain at least 8 characters.')
-      return
-    }
+    if (isLogin) {
+      if (!password) {
+        setError('Please enter your password.')
+        return
+      }
+    } else {
+      // New accounts must meet the password policy.
+      const policyError = validatePassword(password)
 
-    if (password.length > 72) {
-      setError('Password must not exceed 72 characters.')
-      return
+      if (policyError) {
+        setError(policyError)
+        return
+      }
     }
 
     setLoading(true)
@@ -87,21 +93,7 @@ function AuthPage({ onAuthenticated }: AuthPageProps) {
         workspace
       )
     } catch (err: unknown) {
-      const error = err as {
-        response?: {
-          data?: {
-            detail?: string
-          }
-        }
-        message?: string
-      }
-
-      const message =
-        error.response?.data?.detail ||
-        error.message ||
-        'Something went wrong. Please try again.'
-
-      setError(message)
+      setError(getErrorMessage(err))
     } finally {
       setLoading(false)
     }
@@ -266,7 +258,7 @@ function AuthPage({ onAuthenticated }: AuthPageProps) {
 
               {!isLogin && (
                 <div>
-                  <label className="mb-2 block text-sm text-gray-300">
+                  <label htmlFor="full-name" className="mb-2 block text-sm text-gray-300">
                     Full Name
                   </label>
 
@@ -277,6 +269,7 @@ function AuthPage({ onAuthenticated }: AuthPageProps) {
                     />
 
                     <input
+                      id="full-name"
                       type="text"
                       value={fullName}
                       onChange={(e) => setFullName(e.target.value)}
@@ -291,7 +284,7 @@ function AuthPage({ onAuthenticated }: AuthPageProps) {
               )}
 
               <div>
-                <label className="mb-2 block text-sm text-gray-300">
+                <label htmlFor="email" className="mb-2 block text-sm text-gray-300">
                   Email Address
                 </label>
 
@@ -302,6 +295,7 @@ function AuthPage({ onAuthenticated }: AuthPageProps) {
                   />
 
                   <input
+                    id="email"
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
@@ -314,7 +308,7 @@ function AuthPage({ onAuthenticated }: AuthPageProps) {
               </div>
 
               <div>
-                <label className="mb-2 block text-sm text-gray-300">
+                <label htmlFor="password" className="mb-2 block text-sm text-gray-300">
                   Password
                 </label>
 
@@ -325,6 +319,7 @@ function AuthPage({ onAuthenticated }: AuthPageProps) {
                   />
 
                   <input
+                    id="password"
                     type={showPassword ? 'text' : 'password'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -333,8 +328,8 @@ function AuthPage({ onAuthenticated }: AuthPageProps) {
                       isLogin ? 'current-password' : 'new-password'
                     }
                     required
-                    minLength={8}
-                    maxLength={72}
+                    maxLength={isLogin ? 128 : 72}
+                    aria-describedby={isLogin ? undefined : 'register-password-hint'}
                     className="w-full rounded-xl border border-white/10 bg-white/[0.04] py-4 pl-12 pr-12 text-sm outline-none transition placeholder:text-gray-600 focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20"
                   />
 
@@ -351,6 +346,12 @@ function AuthPage({ onAuthenticated }: AuthPageProps) {
                       : <Eye size={18} />}
                   </button>
                 </div>
+
+                {!isLogin && (
+                  <p id="register-password-hint" className="mt-2 text-xs text-gray-500">
+                    {PASSWORD_HINT}
+                  </p>
+                )}
               </div>
 
               {/* ERROR MESSAGE */}

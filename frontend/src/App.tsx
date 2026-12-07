@@ -10,6 +10,7 @@ import {
   Files,
   LogOut,
   Loader2,
+  KeyRound,
 } from 'lucide-react'
 
 import { checkBackendHealth } from './services/api'
@@ -23,6 +24,7 @@ import ChatWindow from './components/chat/ChatWindow'
 import DocumentLibrary from './components/documents/DocumentLibrary'
 import DocumentUpload from './components/documents/DocumentUpload'
 import AuthPage from './components/auth/AuthPage'
+import ChangePasswordDialog from './components/auth/ChangePasswordDialog'
 
 // Keys used by the previous sessionStorage-based login. Removed on start.
 const LEGACY_STORAGE_KEYS = ['nexus_user', 'nexus_token', 'nexus_workspace_id']
@@ -37,11 +39,13 @@ function App() {
   const [selectedDocumentId, setSelectedDocumentId] =
     useState<string | null>(null)
   const [libraryVersion, setLibraryVersion] = useState(0)
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false)
 
   const resetSessionState = () => {
     setUser(null)
     setWorkspaceId(null)
     setSelectedDocumentId(null)
+    setChangePasswordOpen(false)
   }
 
   // Restore the session from the refresh cookie after a page reload.
@@ -153,6 +157,14 @@ function App() {
               <p className="text-sm font-semibold">{user.full_name}</p>
               <p className="text-xs text-gray-500">{user.email}</p>
             </div>
+
+            <button
+              onClick={() => setChangePasswordOpen(true)}
+              className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-sm transition hover:bg-white/10"
+            >
+              <KeyRound size={16} />
+              Change password
+            </button>
 
             <button
               onClick={() => void handleLogout()}
@@ -291,6 +303,11 @@ function App() {
 
           <ChatWindow selectedDocumentId={selectedDocumentId} />
         </section>
+
+        <ChangePasswordDialog
+          open={changePasswordOpen}
+          onClose={() => setChangePasswordOpen(false)}
+        />
 
         <footer className="mt-24 border-t border-white/10 pt-6 text-xs text-gray-600">
           NEXUS AI © 2026

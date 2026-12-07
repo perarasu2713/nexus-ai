@@ -18,6 +18,11 @@ export interface LoginRequest {
   password: string
 }
 
+export interface ChangePasswordRequest {
+  current_password: string
+  new_password: string
+}
+
 export const registerUser = async (
   data: RegisterRequest
 ): Promise<AuthResponse> => {
@@ -30,6 +35,18 @@ export const loginUser = async (
   data: LoginRequest
 ): Promise<AuthResponse> => {
   const response = await api.post<AuthResponse>('/auth/login', data)
+  setAccessToken(response.data.data.access_token)
+  return response.data
+}
+
+/**
+ * Change the password. The server ends every session and returns a
+ * fresh one for this device, so the new access token is stored here.
+ */
+export const changePassword = async (
+  data: ChangePasswordRequest
+): Promise<AuthResponse> => {
+  const response = await api.post<AuthResponse>('/auth/change-password', data)
   setAccessToken(response.data.data.access_token)
   return response.data
 }

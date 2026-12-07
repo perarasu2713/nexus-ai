@@ -8,10 +8,15 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.security import get_current_user
 from app.database import SessionLocal
 from app.models.user import User
 from app.models.workspace import Workspace
-from app.schemas.auth import RegisterRequest, LoginRequest
+from app.schemas.auth import (
+    ChangePasswordRequest,
+    LoginRequest,
+    RegisterRequest,
+)
 from app.services.auth_service import (
     hash_password,
     verify_password,
@@ -24,6 +29,7 @@ from app.services.session_service import (
     RefreshTokenReused,
     create_session,
     end_session_by_token,
+    revoke_all_user_sessions,
     revoke_session_family,
     rotate_session,
 )
@@ -527,3 +533,100 @@ def logout_user(
     )
     _clear_refresh_cookie(logout_response)
     return logout_response
+
+
+@router.post("/change-password")
+def change_password(
+    request: ChangePasswordRequest,
+    http_request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Change the signed-in user's password.
+
+    Requires the current password. Ends every session of the user on
+    every device, then signs the current device back in with a fresh
+    session, so a stolen session cannot outlive a password change.
+    """
+    client = _client_context(http_request)
+
+    # get_current_user loads the user in its own session; use ours.
+    user = db.get(User, current_user.id)
+
+    if user is None or not user.is_active:
+        raise HTTPException(status_code=401, detail=SESSION_ENDED_MESSAGE)
+
+    user_id = user.id
+
+    if not verify_password(request.current_password, user.password_hash):
+        try:
+            create_audit_log(
+                db=db,
+                user_id=user_id,
+                action="user.password_change_failed",
+                resource_type="user",
+                resource_id=user_id,
+                details={"reason": "wrong_current_password", **client},
+            )
+            db.commit()
+        except SQLAlchemyError:
+            db.rollback()
+            logger.exception("Failed to record user.password_change_failed.")
+
+        # 400, not 401: the session is valid, only the password was wrong.
+        raise HTTPException(
+            status_code=400,
+            detail="Current password is incorrect.",
+        )
+
+    try:
+        user.password_hash = hash_password(request.new_password)
+
+        sessions_ended = revoke_all_user_sessions(
+            db, user_id, "password_changed"
+        )
+
+        user_session, refresh_token = create_session(
+            db,
+            user_id=user_id,
+            ip_address=client["ip_address"],
+            user_agent=client["user_agent"],
+        )
+        family_id = user_session.family_id
+
+        workspace = _get_or_create_workspace(db, user)
+
+        payload = _auth_payload(
+            "Password changed. You have been signed out on other devices.",
+            _issue_access_token(user_id, family_id),
+            user,
+            workspace,
+        )
+
+        create_audit_log(
+            db=db,
+            user_id=user_id,
+            action="user.password_changed",
+            resource_type="user",
+            resource_id=user_id,
+            details={
+                "sessions_ended": sessions_ended,
+                "session_family_id": str(family_id),
+                **client,
+            },
+        )
+
+        db.commit()
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Password change failed.")
+        raise HTTPException(
+            status_code=500,
+            detail="Password change failed. Please try again.",
+        )
+
+    _set_refresh_cookie(response, refresh_token)
+    return payload
