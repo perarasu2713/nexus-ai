@@ -7,6 +7,7 @@ from app.api.routes.chat import router as chat_router
 from app.api.routes.documents import router as documents_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.audit import router as audit_router
+from app.api.routes.account_sessions import router as account_sessions_router
 
 app = FastAPI(
     title=settings.app_name,
@@ -37,6 +38,12 @@ app.include_router(
     audit_router,
     prefix="/api/v1",
     tags=["Audit Logs"]
+)
+
+app.include_router(
+    account_sessions_router,
+    prefix="/api/v1",
+    tags=["Account Sessions"]
 )
 
 # Frontend communication
