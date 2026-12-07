@@ -19,6 +19,7 @@ import {
 } from '../../services/authService'
 import { getErrorMessage } from '../../utils/apiError'
 import { PASSWORD_HINT, validatePassword } from '../../utils/passwordPolicy'
+import ForgotPasswordForm from './ForgotPasswordForm'
 
 interface AuthPageProps {
   onAuthenticated: (
@@ -30,6 +31,7 @@ interface AuthPageProps {
 
 function AuthPage({ onAuthenticated }: AuthPageProps) {
   const [isLogin, setIsLogin] = useState(true)
+  const [showForgotPassword, setShowForgotPassword] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
 
   const [fullName, setFullName] = useState('')
@@ -199,6 +201,16 @@ function AuthPage({ onAuthenticated }: AuthPageProps) {
               </p>
             </div>
 
+            {showForgotPassword ? (
+              <ForgotPasswordForm
+                initialEmail={email.trim()}
+                onBack={() => {
+                  setShowForgotPassword(false)
+                  setError('')
+                }}
+              />
+            ) : (
+            <>
             <div>
               <p className="text-sm font-medium tracking-widest text-violet-400">
                 {isLogin ? 'WELCOME BACK' : 'GET STARTED'}
@@ -352,6 +364,21 @@ function AuthPage({ onAuthenticated }: AuthPageProps) {
                     {PASSWORD_HINT}
                   </p>
                 )}
+
+                {isLogin && (
+                  <div className="mt-2 text-right">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowForgotPassword(true)
+                        setError('')
+                      }}
+                      className="text-xs text-violet-400 transition hover:text-violet-300"
+                    >
+                      Forgot password?
+                    </button>
+                  </div>
+                )}
               </div>
 
               {/* ERROR MESSAGE */}
@@ -393,6 +420,8 @@ function AuthPage({ onAuthenticated }: AuthPageProps) {
               </button>
 
             </form>
+            </>
+            )}
 
             <p className="mt-8 text-center text-xs leading-6 text-gray-600">
               Protected by NEXUS AI authentication.

@@ -62,3 +62,31 @@ export const logoutUser = async (): Promise<void> => {
     setAccessToken(null)
   }
 }
+
+export interface MessageResponse {
+  success: boolean
+  message: string
+}
+
+/** Ask for a reset link. The answer is the same whether or not the account exists. */
+export const requestPasswordReset = async (
+  email: string
+): Promise<MessageResponse> => {
+  const response = await api.post<MessageResponse>('/auth/forgot-password', {
+    email,
+  })
+  return response.data
+}
+
+/** Set a new password using the token from the reset email. */
+export const resetPassword = async (
+  token: string,
+  newPassword: string
+): Promise<MessageResponse> => {
+  const response = await api.post<MessageResponse>('/auth/reset-password', {
+    token,
+    new_password: newPassword,
+  })
+  setAccessToken(null)
+  return response.data
+}
