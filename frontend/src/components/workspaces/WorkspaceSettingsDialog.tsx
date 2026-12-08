@@ -3,6 +3,7 @@ import {
   useEffect,
   useState,
   type FormEvent,
+  type InputHTMLAttributes,
   type ReactNode,
 } from 'react'
 import {
@@ -86,6 +87,26 @@ function Feedback({ message, error }: { message: string; error: string }) {
     )
   }
   return null
+}
+
+/**
+ * Confirmation and password inputs that browsers must not autofill.
+ * Browsers skip read-only fields, so the field becomes editable only
+ * when the user clicks or tabs into it.
+ */
+function NoAutofillInput(props: InputHTMLAttributes<HTMLInputElement>) {
+  const [armed, setArmed] = useState(false)
+
+  return (
+    <input
+      {...props}
+      readOnly={!armed}
+      onFocus={(event) => {
+        setArmed(true)
+        props.onFocus?.(event)
+      }}
+    />
+  )
 }
 
 function formatDate(value: string): string {
@@ -374,8 +395,9 @@ export default function WorkspaceSettingsDialog({
                       </option>
                     ))}
                   </select>
-                  <input
+                  <NoAutofillInput
                     type="password"
+                    name="transfer-confirm-password"
                     value={transferPassword}
                     onChange={(e) => setTransferPassword(e.target.value)}
                     placeholder="Your password"
@@ -416,16 +438,18 @@ export default function WorkspaceSettingsDialog({
                     Type <span className="font-semibold text-white">{currentName}</span> to
                     confirm
                   </label>
-                  <input
+                  <NoAutofillInput
                     id="ws-confirm"
+                    name="workspace-delete-confirm"
                     value={confirmName}
                     onChange={(e) => setConfirmName(e.target.value)}
                     autoComplete="off"
                     className={inputClass}
                   />
                 </div>
-                <input
+                <NoAutofillInput
                   type="password"
+                  name="delete-confirm-password"
                   value={deletePassword}
                   onChange={(e) => setDeletePassword(e.target.value)}
                   placeholder="Your password"
