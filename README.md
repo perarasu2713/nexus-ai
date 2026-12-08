@@ -27,6 +27,7 @@ NEXUS AI answers using **only your documents**, cites the **exact file and page*
 - **Retrieval-Augmented Generation (RAG):** answers grounded only in the workspace's documents
 - **Hybrid search:** semantic vector search (pgvector, 384-dim MiniLM embeddings) combined with PostgreSQL full-text keyword ranking
 - **Real citations:** every answer cites its sources as `[1]`, `[2]`, with file name, page number and the matching passage
+- **🔍 Source Lens:** click any citation to open the original PDF page beside the chat, with the exact cited passage highlighted. It renders privately in the browser with pdf.js, includes zoom and page navigation, and works as a Preview for every document
 - **Streaming answers:** tokens stream live over Server-Sent Events, with a Stop button
 - **Conversation memory:** saved chat history, and follow-up questions understand the previous turns
 - **Regenerate, copy, rename and delete** conversations
@@ -60,6 +61,10 @@ NEXUS AI answers using **only your documents**, cites the **exact file and page*
 | One-click AI summary | Dashboard |
 |---|---|
 | ![Summary](docs/screenshots/summary.png) | ![Dashboard](docs/screenshots/dashboard.png) |
+
+**Source Lens:** verify any answer by seeing the cited passage highlighted in the original PDF.
+
+![Source Lens](docs/screenshots/source-lens.png)
 
 ---
 
@@ -97,7 +102,7 @@ flowchart LR
 
 | Layer | Technology |
 |---|---|
-| Frontend | React 19, TypeScript, Vite, Tailwind CSS 4, react-markdown, react-dropzone, lucide-react |
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS 4, pdf.js, react-markdown, react-dropzone, lucide-react |
 | Backend | FastAPI, SQLAlchemy 2, Alembic, Pydantic |
 | Database | PostgreSQL (Supabase) + pgvector |
 | AI | Ollama (`qwen2.5:3b`), sentence-transformers (`all-MiniLM-L6-v2`) |
@@ -157,6 +162,7 @@ Open http://localhost:5173 and create an account.
 | `GET` | `/api/v1/documents?workspace_id=` | List documents with status |
 | `POST` | `/api/v1/documents/{id}/summary` | AI summary of a document |
 | `GET` | `/api/v1/documents/{id}/download` | Download the original file |
+| `GET` | `/api/v1/documents/{id}/chunks/{chunk_id}` | Full text of a cited passage (Source Lens) |
 | `POST` | `/api/v1/conversations` | Start a conversation |
 | `POST` | `/api/v1/conversations/{id}/messages/stream` | Ask a question (SSE streaming answer) |
 | `GET` | `/api/v1/stats?workspace_id=` | Dashboard numbers |

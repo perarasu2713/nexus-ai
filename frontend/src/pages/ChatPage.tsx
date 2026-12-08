@@ -12,6 +12,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  ScanSearch,
   Search,
   Square,
   Trash2,
@@ -20,6 +21,7 @@ import {
 
 import MarkdownContent from '../components/ui/MarkdownContent'
 import Modal from '../components/ui/Modal'
+import SourceLens, { type LensTarget } from '../components/viewer/SourceLens'
 import {
   createConversation,
   deleteConversation,
@@ -78,6 +80,7 @@ export default function ChatPage({ workspaceId, documentFilter, onClearDocumentF
   const [editTitle, setEditTitle] = useState('')
   const [deleteTarget, setDeleteTarget] = useState<ConversationSummary | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [lensTarget, setLensTarget] = useState<LensTarget | null>(null)
 
   const abortRef = useRef<AbortController | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -289,6 +292,16 @@ export default function ChatPage({ workspaceId, documentFilter, onClearDocumentF
   const activeConversation = conversations.find((c) => c.id === activeId)
   const lastMessage = messages[messages.length - 1]
 
+  const openSource = (citation: Citation) =>
+    setLensTarget({
+      documentId: citation.document_id,
+      filename: citation.filename,
+      chunkId: citation.chunk_id,
+      pageNumber: citation.page_number,
+      index: citation.index,
+      similarity: citation.similarity_score,
+    })
+
   // ---------- render ----------
 
   const historyPanel = (
@@ -497,6 +510,14 @@ export default function ChatPage({ workspaceId, documentFilter, onClearDocumentF
                             content={message.content}
                             citations={message.citations}
                             streaming={message.pending}
+                            onCite={
+                              message.pending
+                                ? undefined
+                                : (index) => {
+                                    const citation = message.citations.find((c) => c.index === index)
+                                    if (citation) openSource(citation)
+                                  }
+                            }
                           />
                         )}
 
@@ -517,12 +538,18 @@ export default function ChatPage({ workspaceId, documentFilter, onClearDocumentF
                               <FileText size={13} className="text-violet-300" />
                               {message.citations.length} sources ·{' '}
                               {[...new Set(message.citations.map((c) => c.filename))].join(', ')}
-                              <span className="text-violet-300 group-open/src:hidden">Show</span>
+                              <span className="text-violet-300 group-open/src:hidden">Show · verify in Source Lens</span>
                               <span className="hidden text-violet-300 group-open/src:inline">Hide</span>
                             </summary>
                             <div className="mt-3 grid gap-2 sm:grid-cols-2">
                               {message.citations.map((c) => (
-                                <div key={c.chunk_id} className="glass rounded-xl p-3">
+                                <button
+                                  key={c.chunk_id}
+                                  type="button"
+                                  onClick={() => openSource(c)}
+                                  title="Open in Source Lens"
+                                  className="glass group/card rounded-xl p-3 text-left transition hover:border-violet-400/40 hover:bg-violet-500/[0.06] hover:shadow-[0_0_24px_-6px_rgb(139_92_246/0.6)]"
+                                >
                                   <div className="flex items-center gap-2">
                                     <span className="flex h-5 min-w-5 items-center justify-center rounded-md bg-violet-500/20 px-1 font-mono text-[10px] text-violet-200">
                                       {c.index}
@@ -533,7 +560,10 @@ export default function ChatPage({ workspaceId, documentFilter, onClearDocumentF
                                     </span>
                                   </div>
                                   <p className="mt-2 line-clamp-3 text-xs leading-5 text-gray-500">{c.snippet}</p>
-                                </div>
+                                  <p className="mt-2 flex items-center gap-1 text-[11px] font-medium text-violet-300 opacity-70 transition group-hover/card:opacity-100">
+                                    <ScanSearch size={12} /> View in Source Lens
+                                  </p>
+                                </button>
                               ))}
                             </div>
                           </details>
@@ -633,6 +663,8 @@ export default function ChatPage({ workspaceId, documentFilter, onClearDocumentF
           </div>
         </div>
       </section>
+
+      <SourceLens target={lensTarget} onClose={() => setLensTarget(null)} />
 
       <Modal
         open={deleteTarget !== null}

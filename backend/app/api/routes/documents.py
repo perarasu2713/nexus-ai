@@ -426,6 +426,46 @@ def download_document(
     )
 
 
+@router.get("/documents/{document_id}/chunks/{chunk_id}")
+def get_document_chunk(
+    document_id: UUID,
+    chunk_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Full text of one cited chunk, for Source Lens highlighting.
+    Same access rule as reading the document: any workspace member.
+    """
+
+    document = _get_workspace_document(db, document_id, current_user.id, "viewer")
+
+    chunk = (
+        db.query(DocumentChunk)
+        .filter(
+            DocumentChunk.id == chunk_id,
+            DocumentChunk.document_id == document.id,
+        )
+        .first()
+    )
+
+    if chunk is None:
+        raise HTTPException(status_code=404, detail="Passage not found.")
+
+    return {
+        "success": True,
+        "data": {
+            "chunk_id": str(chunk.id),
+            "document_id": str(document.id),
+            "filename": document.filename,
+            "file_type": document.file_type,
+            "chunk_index": chunk.chunk_index,
+            "page_number": chunk.page_number,
+            "content": chunk.content,
+        },
+    }
+
+
 @router.delete("/documents/{document_id}")
 def delete_document(
     document_id: UUID,

@@ -7,6 +7,8 @@ interface MarkdownContentProps {
   content: string
   citations?: Citation[]
   streaming?: boolean
+  /** Called with the citation number when a [n] badge is clicked. */
+  onCite?: (index: number) => void
 }
 
 const CITE_PREFIX = '#cite-'
@@ -23,6 +25,7 @@ export default function MarkdownContent({
   content,
   citations = [],
   streaming = false,
+  onCite,
 }: MarkdownContentProps) {
   return (
     <div className={`prose-nexus ${streaming ? 'stream-cursor' : ''}`}>
@@ -37,11 +40,20 @@ export default function MarkdownContent({
                 ? `${source.filename}${source.page_number != null ? `, page ${source.page_number}` : ''}`
                 : `Source ${index}`
 
-              return (
-                <span
-                  title={label}
-                  className="mx-0.5 inline-flex h-[18px] min-w-[18px] cursor-help items-center justify-center rounded-md border border-violet-400/30 bg-violet-500/15 px-1 align-[2px] font-mono text-[10px] font-medium text-violet-200 transition hover:bg-violet-500/30"
+              const badge =
+                'mx-0.5 inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-md border border-violet-400/30 bg-violet-500/15 px-1 align-[2px] font-mono text-[10px] font-medium text-violet-200 transition hover:bg-violet-500/30'
+
+              return onCite && source ? (
+                <button
+                  type="button"
+                  title={`${label} · click to view in Source Lens`}
+                  onClick={() => onCite(index)}
+                  className={`${badge} cursor-pointer hover:border-violet-300/60 hover:shadow-[0_0_12px_rgb(139_92_246/0.6)]`}
                 >
+                  {children}
+                </button>
+              ) : (
+                <span title={label} className={`${badge} cursor-help`}>
                   {children}
                 </span>
               )

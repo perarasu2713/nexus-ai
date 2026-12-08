@@ -9,6 +9,7 @@ import {
   Loader2,
   MessageSquare,
   RefreshCw,
+  ScanSearch,
   Search,
   Sparkles,
   Trash2,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react'
 
 import Modal from '../components/ui/Modal'
+import SourceLens, { type LensTarget } from '../components/viewer/SourceLens'
 import MarkdownContent from '../components/ui/MarkdownContent'
 import StatusBadge from '../components/ui/StatusBadge'
 import {
@@ -65,6 +67,7 @@ export default function DocumentsPage({ workspaceId, role, onAskDocument }: Docu
 
   const [deleteDoc, setDeleteDoc] = useState<DocumentItem | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [lensTarget, setLensTarget] = useState<LensTarget | null>(null)
 
   const canEdit = role === 'owner' || role === 'admin' || role === 'editor'
 
@@ -379,6 +382,22 @@ export default function DocumentsPage({ workspaceId, role, onAskDocument }: Docu
                   </button>
                   <button
                     type="button"
+                    aria-label="Preview"
+                    title="Preview in Source Lens"
+                    disabled={!ready}
+                    onClick={() =>
+                      setLensTarget({
+                        documentId: document.document_id,
+                        filename: document.filename,
+                        fileType: document.file_type,
+                      })
+                    }
+                    className="rounded-lg border border-white/10 p-2 text-gray-400 transition hover:border-violet-400/30 hover:bg-violet-500/10 hover:text-violet-200 disabled:opacity-30"
+                  >
+                    <ScanSearch size={14} />
+                  </button>
+                  <button
+                    type="button"
                     aria-label="Download"
                     title="Download"
                     disabled={busyId === document.document_id}
@@ -405,6 +424,8 @@ export default function DocumentsPage({ workspaceId, role, onAskDocument }: Docu
           })}
         </ul>
       )}
+
+      <SourceLens target={lensTarget} onClose={() => setLensTarget(null)} />
 
       {/* Summary modal */}
       <Modal

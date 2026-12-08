@@ -75,3 +75,35 @@ export const summarizeDocument = async (
   )
   return response.data.data
 }
+
+// ---------- Source Lens ----------
+
+export interface DocumentChunk {
+  chunk_id: string
+  document_id: string
+  filename: string
+  file_type: string
+  chunk_index: number
+  page_number: number | null
+  content: string
+}
+
+/** Full text of one cited passage (for highlighting). */
+export const getDocumentChunk = async (
+  documentId: string,
+  chunkId: string
+): Promise<DocumentChunk> => {
+  const response = await api.get<{ data: DocumentChunk }>(
+    `${doc(documentId)}/chunks/${encodeURIComponent(chunkId)}`
+  )
+  return response.data.data
+}
+
+/** The original file's bytes, fetched with the access token. */
+export const getDocumentFile = async (documentId: string): Promise<ArrayBuffer> => {
+  const response = await api.get<ArrayBuffer>(`${doc(documentId)}/download`, {
+    responseType: 'arraybuffer',
+    timeout: 120000,
+  })
+  return response.data
+}
