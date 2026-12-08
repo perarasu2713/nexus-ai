@@ -26,6 +26,8 @@ RERANK_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 RRF_K = 60
 PER_QUERY_TOP_K = 8
 MAX_CANDIDATES = 16
+# After re-ranking, drop passages scoring below this fraction of the best one.
+RELATIVE_CUTOFF = 0.15
 
 _reranker = None
 _reranker_failed = False
@@ -159,7 +161,13 @@ def rerank(question: str, candidates: list[dict], top_k: int) -> tuple[list[dict
         chunk["rerank_score"] = round(1.0 / (1.0 + math.exp(-float(logit))), 4)
 
     ranked = sorted(candidates, key=lambda c: c["rerank_score"], reverse=True)
-    return ranked[:top_k], True
+
+    # Keep only passages that are genuinely relevant compared with the best one,
+    # so off-topic documents never reach the LLM (always keep at least one).
+    best = ranked[0]["rerank_score"]
+    relevant = [c for c in ranked if c["rerank_score"] >= best * RELATIVE_CUTOFF] or ranked[:1]
+
+    return relevant[:top_k], True
 
 
 # ---------- 4. grounding verification ----------
