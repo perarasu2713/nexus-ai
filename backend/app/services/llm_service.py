@@ -1,5 +1,5 @@
-
 import json
+from typing import Iterator
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
 
@@ -8,59 +8,88 @@ OLLAMA_API_URL = "http://localhost:11434/api/chat"
 
 LLM_MODEL = "qwen2.5:3b"
 
+# Room for the system prompt, a few earlier messages and ~8 chunks.
+CONTEXT_WINDOW = 4096
 
-def generate_answer(
+SYSTEM_PROMPT = (
+    "You are NEXUS AI, an enterprise document intelligence assistant. "
+    "Answer using only the numbered sources in DOCUMENT CONTEXT. "
+    "Cite the sources you use with their numbers in square brackets, "
+    "like [1] or [2][3], right after the sentence they support. "
+    "If the context does not contain the answer, say clearly that the "
+    "documents do not contain enough information. "
+    "Never invent facts, numbers or citations. "
+    "Format answers in clean Markdown: short paragraphs, bullet lists "
+    "for several points, and tables when comparing items. "
+    "Be concise and direct."
+)
+
+
+def _build_messages(
     question: str,
-    context: str
-) -> str:
-    """
-    Generate an answer using the local Ollama LLM.
-    Answers are grounded in the supplied document context.
-    """
+    context: str,
+    history: list | None = None,
+) -> list:
+    """System prompt, earlier turns of the conversation, then the question."""
 
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+
+    for item in history or []:
+        role = item.get("role")
+        content = item.get("content")
+
+        if role in ("user", "assistant") and content:
+            messages.append({"role": role, "content": content})
+
+    messages.append({
+        "role": "user",
+        "content": (
+            f"DOCUMENT CONTEXT:\n{context}\n\n"
+            f"QUESTION:\n{question}"
+        ),
+    })
+
+    return messages
+
+
+def _build_request(payload: dict) -> Request:
+    return Request(
+        OLLAMA_API_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+
+
+def _validate(question: str, context: str) -> None:
     if not question or not question.strip():
         raise ValueError("Question cannot be empty.")
 
     if not context or not context.strip():
         raise ValueError("Document context cannot be empty.")
 
+
+def generate_answer(
+    question: str,
+    context: str,
+    history: list | None = None,
+) -> str:
+    """
+    Generate a complete answer using the local Ollama LLM.
+    Answers are grounded in the supplied document context.
+    """
+
+    _validate(question, context)
+
     payload = {
         "model": LLM_MODEL,
-        "messages": [
-            {
-                "role": "system",
-                "content": (
-                    "You are NEXUS AI, an enterprise document "
-                    "intelligence assistant. Answer questions "
-                    "using only the supplied document context. "
-                    "If the answer is not present in the context, "
-                    "clearly say that the documents do not contain "
-                    "enough information. Do not invent facts."
-                )
-            },
-            {
-                "role": "user",
-                "content": (
-                    f"DOCUMENT CONTEXT:\n{context}\n\n"
-                    f"QUESTION:\n{question}"
-                )
-            }
-        ],
+        "messages": _build_messages(question, context, history),
         "stream": False,
-        "options": {
-            "temperature": 0.2
-        }
+        "options": {"temperature": 0.2, "num_ctx": CONTEXT_WINDOW},
     }
 
-    request = Request(
-        OLLAMA_API_URL,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST"
-    )
-
     try:
-        with urlopen(request, timeout=180) as response:
+        with urlopen(_build_request(payload), timeout=180) as response:
             result = json.loads(response.read().decode("utf-8"))
 
         answer = result.get("message", {}).get("content", "").strip()
@@ -69,6 +98,60 @@ def generate_answer(
             raise RuntimeError("The LLM returned an empty response.")
 
         return answer
+
+    except HTTPError as error:
+        raise RuntimeError(
+            f"Ollama API error: HTTP {error.code}"
+        ) from error
+
+    except URLError as error:
+        raise RuntimeError(
+            "Cannot connect to Ollama. Make sure Ollama is running."
+        ) from error
+
+    except TimeoutError as error:
+        raise RuntimeError("Ollama request timed out.") from error
+
+
+def stream_answer(
+    question: str,
+    context: str,
+    history: list | None = None,
+) -> Iterator[str]:
+    """
+    Stream an answer from the local Ollama LLM, one text piece at a time.
+    Ollama sends one JSON object per line while generating.
+    """
+
+    _validate(question, context)
+
+    payload = {
+        "model": LLM_MODEL,
+        "messages": _build_messages(question, context, history),
+        "stream": True,
+        "options": {"temperature": 0.2, "num_ctx": CONTEXT_WINDOW},
+    }
+
+    try:
+        with urlopen(_build_request(payload), timeout=180) as response:
+            for raw_line in response:
+                line = raw_line.decode("utf-8").strip()
+
+                if not line:
+                    continue
+
+                chunk = json.loads(line)
+
+                if chunk.get("error"):
+                    raise RuntimeError("Ollama returned an error.")
+
+                token = chunk.get("message", {}).get("content", "")
+
+                if token:
+                    yield token
+
+                if chunk.get("done"):
+                    break
 
     except HTTPError as error:
         raise RuntimeError(

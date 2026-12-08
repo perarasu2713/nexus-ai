@@ -1,4 +1,3 @@
-
 import re
 
 from sqlalchemy import text
@@ -16,6 +15,8 @@ def search_document_chunks(
 ) -> list:
     """
     Secure hybrid document retrieval.
+
+    Only documents whose processing completed are searched.
 
     All searches are restricted to the supplied workspace.
 
@@ -82,6 +83,7 @@ def search_document_chunks(
                     :workspace_id AS uuid
                 )
                   AND d.id = CAST(:document_id AS uuid)
+                  AND d.status = 'completed'
             """),
             params
         ).scalar()
@@ -113,6 +115,7 @@ def search_document_chunks(
                       AND d.id = CAST(
                         :document_id AS uuid
                     )
+                      AND d.status = 'completed'
                       AND dc.embedding IS NOT NULL
 
                     ORDER BY dc.chunk_index ASC
@@ -166,6 +169,7 @@ def search_document_chunks(
             WHERE d.workspace_id = CAST(
                 :workspace_id AS uuid
             )
+              AND d.status = 'completed'
               AND dc.embedding IS NOT NULL
               {document_filter}
 
@@ -193,6 +197,7 @@ def search_document_chunks(
             WHERE d.workspace_id = CAST(
                 :workspace_id AS uuid
             )
+              AND d.status = 'completed'
               AND to_tsvector('english', dc.content)
                   @@ to_tsquery('english', :keyword_query)
               {document_filter}
@@ -298,3 +303,4 @@ def search_document_chunks(
         }
         for row in results
     ]
+

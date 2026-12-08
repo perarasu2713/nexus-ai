@@ -1,0 +1,2148 @@
+﻿__pycache__
+audit_service.py
+auth_service.py
+document_processor.py
+email_service.py
+email_verification_service.py
+embedding_service.py
+embedding_storage_service.py
+invitation_service.py
+llm_service.py
+password_reset_service.py
+rag_service.py
+retrieval_service.py
+session_service.py
+text_chunker.py
+__init__.py
+
+===== backend/app/models/conversation.py =====
+
+import uuid
+
+from sqlalchemy import Column, String, DateTime, ForeignKey, func
+from sqlalchemy.dialects.postgresql import UUID
+
+from app.database import Base
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+
+    id = Column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+
+    title = Column(
+        String(255),
+        nullable=False,
+        default="New Conversation",
+    )
+
+    user_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    workspace_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
+===== backend/app/models/message.py =====
+
+import uuid
+
+from sqlalchemy import (
+    Column,
+    String,
+    Text,
+    Integer,
+    DateTime,
+    ForeignKey,
+    func,
+)
+from sqlalchemy.dialects.postgresql import UUID, JSONB
+
+from app.database import Base
+
+
+class Message(Base):
+    __tablename__ = "messages"
+
+    id = Column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+
+    conversation_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    role = Column(
+        String(20),
+        nullable=False,
+    )
+
+    content = Column(Text, nullable=False)
+
+    token_count = Column(Integer, nullable=True)
+
+    citations = Column(JSONB, nullable=True)
+
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+
+===== backend/app/models/document.py =====
+
+import uuid
+
+from sqlalchemy import (
+    Column,
+    String,
+    BigInteger,
+    DateTime,
+    ForeignKey,
+    func,
+)
+from sqlalchemy.dialects.postgresql import UUID
+
+from app.database import Base
+
+
+class Document(Base):
+    __tablename__ = "documents"
+
+    id = Column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+
+    filename = Column(String(255), nullable=False)
+
+    file_type = Column(String(50), nullable=False)
+
+    file_size = Column(BigInteger, nullable=False)
+
+    storage_path = Column(String(500), nullable=False)
+
+    status = Column(
+        String(30),
+        default="uploaded",
+        nullable=False,
+    )
+
+    workspace_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    uploaded_by = Column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    updated_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+
+===== backend/app/models/document_chunk.py =====
+
+import uuid
+
+from sqlalchemy import (
+    Column,
+    Text,
+    Integer,
+    DateTime,
+    ForeignKey,
+    func,
+)
+from sqlalchemy.dialects.postgresql import UUID
+from pgvector.sqlalchemy import Vector
+
+from app.database import Base
+
+
+class DocumentChunk(Base):
+    __tablename__ = "document_chunks"
+
+    id = Column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+    )
+
+    document_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    content = Column(Text, nullable=False)
+
+    chunk_index = Column(Integer, nullable=False)
+
+    page_number = Column(Integer, nullable=True)
+
+    embedding = Column(Vector(384), nullable=True)
+
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+
+===== backend/app/models/__init__.py =====
+
+from app.models.user import User
+from app.models.workspace import Workspace
+from app.models.document import Document
+from app.models.document_chunk import DocumentChunk
+from app.models.conversation import Conversation
+from app.models.message import Message
+from app.models.audit_log import AuditLog
+from app.models.user_session import UserSession
+from app.models.password_reset_token import PasswordResetToken
+from app.models.email_verification_token import EmailVerificationToken
+from app.models.workspace_member import WorkspaceMember
+from app.models.workspace_invitation import WorkspaceInvitation
+from app.models.organization import Organization, OrganizationInvitation, OrganizationMember
+
+__all__ = [
+    "User",
+    "Workspace",
+    "Document",
+    "DocumentChunk",
+    "Conversation",
+    "Message",
+    "AuditLog",
+    "UserSession",
+    "PasswordResetToken",
+    "EmailVerificationToken",
+    "WorkspaceMember",
+    "WorkspaceInvitation",
+    "Organization", "OrganizationMember", "OrganizationInvitation",
+]
+
+
+===== backend/app/services/rag_service.py =====
+
+from sqlalchemy.orm import Session
+
+from app.services.retrieval_service import search_document_chunks
+from app.services.llm_service import generate_answer
+
+
+def ask_question(
+    db: Session,
+    question: str,
+    workspace_id: str,
+    document_id=None,
+    top_k: int = 3
+) -> dict:
+    """
+    Secure RAG workflow:
+    1. Require an authorized workspace.
+    2. Retrieve chunks only from that workspace.
+    3. Build document context.
+    4. Generate an answer using the local LLM.
+    5. Return the answer with source references.
+    """
+
+    if not workspace_id:
+        raise ValueError("Workspace ID is required.")
+
+    if not question or not question.strip():
+        raise ValueError("Question cannot be empty.")
+
+    # Step 1: Retrieve workspace-restricted chunks
+    retrieved_chunks = search_document_chunks(
+        db=db,
+        query=question,
+        workspace_id=str(workspace_id),
+        document_id=document_id,
+        top_k=top_k
+    )
+
+    if not retrieved_chunks:
+        return {
+            "question": question,
+            "answer": (
+                "I couldn't find relevant information "
+                "in your workspace documents to answer "
+                "this question."
+            ),
+            "sources": [],
+            "retrieved_chunks": 0
+        }
+
+    # Step 2: Build context
+    context_parts = []
+
+    for index, chunk in enumerate(retrieved_chunks, start=1):
+        page = chunk["page_number"]
+
+        source_label = (
+            f"Page {page}" if page is not None
+            else "Page number unavailable"
+        )
+
+        context_parts.append(
+            f"[Source {index} | {source_label}]\n"
+            f"{chunk['content']}"
+        )
+
+    context = "\n\n".join(context_parts)
+
+    # Step 3: Generate answer using Ollama
+    answer = generate_answer(
+        question=question,
+        context=context
+    )
+
+    # Step 4: Prepare source references
+    sources = [
+        {
+            "chunk_id": chunk["chunk_id"],
+            "document_id": chunk["document_id"],
+            "chunk_index": chunk["chunk_index"],
+            "page_number": chunk["page_number"],
+            "similarity_score": chunk["similarity_score"]
+        }
+        for chunk in retrieved_chunks
+    ]
+
+    return {
+        "question": question,
+        "answer": answer,
+        "sources": sources,
+        "retrieved_chunks": len(retrieved_chunks)
+    }
+
+
+===== backend/app/services/llm_service.py =====
+
+import json
+from urllib.request import Request, urlopen
+from urllib.error import URLError, HTTPError
+
+
+OLLAMA_API_URL = "http://localhost:11434/api/chat"
+
+LLM_MODEL = "qwen2.5:3b"
+
+
+def generate_answer(
+    question: str,
+    context: str
+) -> str:
+    """
+    Generate an answer using the local Ollama LLM.
+    Answers are grounded in the supplied document context.
+    """
+
+    if not question or not question.strip():
+        raise ValueError("Question cannot be empty.")
+
+    if not context or not context.strip():
+        raise ValueError("Document context cannot be empty.")
+
+    payload = {
+        "model": LLM_MODEL,
+        "messages": [
+            {
+                "role": "system",
+                "content": (
+                    "You are NEXUS AI, an enterprise document "
+                    "intelligence assistant. Answer questions "
+                    "using only the supplied document context. "
+                    "If the answer is not present in the context, "
+                    "clearly say that the documents do not contain "
+                    "enough information. Do not invent facts."
+                )
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"DOCUMENT CONTEXT:\n{context}\n\n"
+                    f"QUESTION:\n{question}"
+                )
+            }
+        ],
+        "stream": False,
+        "options": {
+            "temperature": 0.2
+        }
+    }
+
+    request = Request(
+        OLLAMA_API_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST"
+    )
+
+    try:
+        with urlopen(request, timeout=180) as response:
+            result = json.loads(response.read().decode("utf-8"))
+
+        answer = result.get("message", {}).get("content", "").strip()
+
+        if not answer:
+            raise RuntimeError("The LLM returned an empty response.")
+
+        return answer
+
+    except HTTPError as error:
+        raise RuntimeError(
+            f"Ollama API error: HTTP {error.code}"
+        ) from error
+
+    except URLError as error:
+        raise RuntimeError(
+            "Cannot connect to Ollama. Make sure Ollama is running."
+        ) from error
+
+    except TimeoutError as error:
+        raise RuntimeError("Ollama request timed out.") from error
+
+
+===== backend/app/services/retrieval_service.py =====
+
+import re
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from app.services.embedding_service import generate_embedding
+
+
+def search_document_chunks(
+    db: Session,
+    query: str,
+    workspace_id: str,
+    document_id=None,
+    top_k: int = 3
+) -> list:
+    """
+    Secure hybrid document retrieval.
+
+    All searches are restricted to the supplied workspace.
+
+    1. Semantic vector search.
+    2. Keyword search.
+    3. Hybrid ranking.
+    4. Small-document retrieval.
+    """
+
+    if not workspace_id:
+        raise ValueError("Workspace ID is required.")
+
+    if not query or not query.strip():
+        raise ValueError("Search query cannot be empty.")
+
+    if top_k < 1 or top_k > 20:
+        raise ValueError("top_k must be between 1 and 20.")
+
+    query = query.strip()
+
+    keyword_terms = re.findall(r"[A-Za-z0-9]+", query)
+    keyword_query = " | ".join(keyword_terms)
+
+    if not keyword_query:
+        raise ValueError(
+            "Search query contains no searchable terms."
+        )
+
+    # Generate semantic query embedding
+    query_embedding = generate_embedding(query)
+
+    if len(query_embedding) != 384:
+        raise ValueError("Invalid embedding dimension.")
+
+    vector_string = "[" + ",".join(
+        str(float(value)) for value in query_embedding
+    ) + "]"
+
+    params = {
+        "workspace_id": str(workspace_id),
+        "query_vector": vector_string,
+        "keyword_query": keyword_query,
+        "top_k": top_k,
+    }
+
+    # Every retrieval must belong to this workspace.
+    document_filter = ""
+
+    if document_id is not None:
+        document_filter = "AND d.id = CAST(:document_id AS uuid)"
+        params["document_id"] = str(document_id)
+
+    # Small-document mode: retrieve all chunks
+    # only from documents in the authorized workspace.
+    if document_id is not None:
+
+        document_chunk_count = db.execute(
+            text("""
+                SELECT COUNT(*)
+                FROM public.document_chunks dc
+                JOIN public.documents d
+                    ON dc.document_id = d.id
+                WHERE d.workspace_id = CAST(
+                    :workspace_id AS uuid
+                )
+                  AND d.id = CAST(:document_id AS uuid)
+            """),
+            params
+        ).scalar()
+
+        if 0 < document_chunk_count <= 8:
+
+            all_chunks = db.execute(
+                text("""
+                    SELECT
+                        dc.id,
+                        dc.document_id,
+                        dc.content,
+                        dc.chunk_index,
+                        dc.page_number,
+                        1 - (
+                            dc.embedding <=> CAST(
+                                :query_vector AS vector(384)
+                            )
+                        ) AS similarity_score
+
+                    FROM public.document_chunks dc
+
+                    JOIN public.documents d
+                        ON dc.document_id = d.id
+
+                    WHERE d.workspace_id = CAST(
+                        :workspace_id AS uuid
+                    )
+                      AND d.id = CAST(
+                        :document_id AS uuid
+                    )
+                      AND dc.embedding IS NOT NULL
+
+                    ORDER BY dc.chunk_index ASC
+                """),
+                params
+            ).fetchall()
+
+            print(
+                f"[NEXUS RETRIEVAL] "
+                f"Workspace={workspace_id}, "
+                f"Small document mode: "
+                f"{len(all_chunks)} chunks retrieved."
+            )
+
+            return [
+                {
+                    "chunk_id": str(row.id),
+                    "document_id": str(row.document_id),
+                    "content": row.content,
+                    "chunk_index": row.chunk_index,
+                    "page_number": row.page_number,
+                    "similarity_score": round(
+                        float(row.similarity_score), 4
+                    ),
+                    "keyword_score": 0.0
+                }
+                for row in all_chunks
+            ]
+
+    # Secure semantic and keyword hybrid retrieval.
+    # Both retrieval paths use the same workspace restriction.
+
+    sql = """
+        WITH semantic_results AS (
+            SELECT
+                dc.id,
+                dc.document_id,
+                dc.content,
+                dc.chunk_index,
+                dc.page_number,
+
+                dc.embedding <=> CAST(
+                    :query_vector AS vector(384)
+                ) AS vector_distance
+
+            FROM public.document_chunks dc
+
+            JOIN public.documents d
+                ON dc.document_id = d.id
+
+            WHERE d.workspace_id = CAST(
+                :workspace_id AS uuid
+            )
+              AND dc.embedding IS NOT NULL
+              {document_filter}
+
+            ORDER BY dc.embedding <=> CAST(
+                :query_vector AS vector(384)
+            )
+
+            LIMIT 30
+        ),
+
+        keyword_results AS (
+            SELECT
+                dc.id,
+
+                ts_rank_cd(
+                    to_tsvector('english', dc.content),
+                    to_tsquery('english', :keyword_query)
+                ) AS keyword_score
+
+            FROM public.document_chunks dc
+
+            JOIN public.documents d
+                ON dc.document_id = d.id
+
+            WHERE d.workspace_id = CAST(
+                :workspace_id AS uuid
+            )
+              AND to_tsvector('english', dc.content)
+                  @@ to_tsquery('english', :keyword_query)
+              {document_filter}
+
+            ORDER BY keyword_score DESC
+
+            LIMIT 30
+        ),
+
+        combined_results AS (
+            SELECT
+                s.id,
+                s.document_id,
+                s.content,
+                s.chunk_index,
+                s.page_number,
+
+                1 - s.vector_distance AS similarity_score,
+
+                COALESCE(k.keyword_score, 0)
+                    AS keyword_score
+
+            FROM semantic_results s
+
+            LEFT JOIN keyword_results k
+                ON k.id = s.id
+
+            UNION
+
+            SELECT
+                dc.id,
+                dc.document_id,
+                dc.content,
+                dc.chunk_index,
+                dc.page_number,
+
+                0.0 AS similarity_score,
+
+                k.keyword_score
+
+            FROM keyword_results k
+
+            JOIN public.document_chunks dc
+                ON dc.id = k.id
+
+            WHERE NOT EXISTS (
+                SELECT 1
+                FROM semantic_results s
+                WHERE s.id = k.id
+            )
+        )
+
+        SELECT
+            id,
+            document_id,
+            content,
+            chunk_index,
+            page_number,
+            similarity_score,
+            keyword_score,
+
+            (
+                0.65 * GREATEST(similarity_score, 0)
+                + 0.35 * keyword_score
+            ) AS final_score
+
+        FROM combined_results
+
+        ORDER BY final_score DESC
+
+        LIMIT :top_k
+    """
+
+    sql = sql.format(
+        document_filter=document_filter
+    )
+
+    results = db.execute(
+        text(sql),
+        params
+    ).fetchall()
+
+    print(
+        f"[NEXUS HYBRID RETRIEVAL] "
+        f"workspace_id={workspace_id}, "
+        f"document_id={document_id}, "
+        f"results={len(results)}"
+    )
+
+    return [
+        {
+            "chunk_id": str(row.id),
+            "document_id": str(row.document_id),
+            "content": row.content,
+            "chunk_index": row.chunk_index,
+            "page_number": row.page_number,
+            "similarity_score": round(
+                float(row.similarity_score), 4
+            ),
+            "keyword_score": round(
+                float(row.keyword_score), 4
+            ),
+        }
+        for row in results
+    ]
+
+
+===== backend/app/services/document_processor.py =====
+
+from pathlib import Path
+
+from pypdf import PdfReader
+from docx import Document
+
+
+def extract_pdf_text(file_path: str) -> list:
+    """Extract text from each PDF page."""
+
+    reader = PdfReader(file_path)
+
+    extracted_pages = []
+
+    for page_number, page in enumerate(reader.pages, start=1):
+        text = page.extract_text() or ""
+
+        extracted_pages.append({
+            "page_number": page_number,
+            "text": text.strip()
+        })
+
+    return extracted_pages
+
+
+def extract_docx_text(file_path: str) -> list:
+    """Extract text from a DOCX document."""
+
+    document = Document(file_path)
+
+    paragraphs = [
+        paragraph.text.strip()
+        for paragraph in document.paragraphs
+        if paragraph.text.strip()
+    ]
+
+    full_text = "\n".join(paragraphs)
+
+    return [{
+        "page_number": None,
+        "text": full_text
+    }]
+
+
+def process_document(file_path: str) -> dict:
+    """Process PDF or DOCX and return extracted text."""
+
+    path = Path(file_path)
+
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Document not found: {file_path}"
+        )
+
+    extension = path.suffix.lower()
+
+    if extension == ".pdf":
+        pages = extract_pdf_text(file_path)
+        file_type = "pdf"
+
+    elif extension == ".docx":
+        pages = extract_docx_text(file_path)
+        file_type = "docx"
+
+    else:
+        raise ValueError(
+            "Unsupported file format. Only PDF and DOCX are supported."
+        )
+
+    full_text = "\n".join(
+        page["text"] for page in pages
+    )
+
+    return {
+        "filename": path.name,
+        "file_type": file_type,
+        "total_pages": len(pages) if file_type == "pdf" else None,
+        "pages": pages,
+        "full_text": full_text,
+        "character_count": len(full_text)
+    }
+
+
+===== backend/app/api/routes/chat.py =====
+import logging
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.database import SessionLocal
+from app.models.document import Document
+from app.models.user import User
+from app.schemas.chat import ChatRequest
+from app.services.rag_service import ask_question
+from app.core.security import get_current_user
+from app.core.workspace_access import (
+    get_default_workspace_id,
+    require_workspace_member,
+)
+from app.services.audit_service import create_audit_log
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def _record_chat_failure(
+    db: Session,
+    user_id: UUID,
+    workspace_id: UUID,
+    document_id: UUID | None,
+    top_k: int | None,
+    status_code: int,
+    error: Exception,
+) -> None:
+    """
+    Record chat.request_failed.
+
+    Never stores the question, the answer or the error message:
+    questions can be sensitive, and error messages can contain
+    document text. An audit failure is logged and never masks
+    the original chat error.
+    """
+    try:
+        create_audit_log(
+            db=db,
+            user_id=user_id,
+            action="chat.request_failed",
+            resource_type="workspace",
+            resource_id=workspace_id,
+            details={
+                "workspace_id": str(workspace_id),
+                "document_id": str(document_id) if document_id else None,
+                "top_k": top_k,
+                "status_code": status_code,
+                "error_type": type(error).__name__,
+            },
+        )
+        db.commit()
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Failed to record chat.request_failed audit event.")
+
+
+@router.post("/chat")
+def chat_with_documents(
+    request: ChatRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Secure chat endpoint.
+
+    Only retrieves documents from a workspace the user is a member of.
+    The workspace is the one named in the request, or the user's
+    default workspace if none is given.
+    """
+
+    # Captured once, so error handling never depends on expired ORM objects.
+    user_id = current_user.id
+
+    # Step 1: Resolve the workspace and check membership
+    workspace_id = request.workspace_id or get_default_workspace_id(db, user_id)
+
+    if workspace_id is None:
+        raise HTTPException(
+            status_code=403,
+            detail="No workspace is assigned to this account."
+        )
+
+    # Asking questions only reads documents: any member may chat.
+    require_workspace_member(db, workspace_id, user_id, minimum_role="viewer")
+
+    # Step 2: Validate selected document ownership
+    document_id = None
+
+    if request.document_id:
+        try:
+            document_id = UUID(str(request.document_id))
+        except (ValueError, TypeError, AttributeError):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid document ID."
+            )
+
+        document = (
+            db.query(Document)
+            .filter(
+                Document.id == document_id,
+                Document.workspace_id == workspace_id
+            )
+            .first()
+        )
+
+        if document is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Document not found or access denied."
+            )
+
+    # Step 3: Execute workspace-restricted RAG
+    try:
+        result = ask_question(
+            db=db,
+            question=request.question,
+            workspace_id=str(workspace_id),
+            document_id=document_id,
+            top_k=request.top_k
+        )
+
+        # Step 4: Record successful AI interaction
+        create_audit_log(
+            db=db,
+            user_id=user_id,
+            action="chat.response_generated",
+            resource_type="workspace",
+            resource_id=workspace_id,
+            details={
+                "workspace_id": str(workspace_id),
+                "document_id": (
+                    str(document_id) if document_id else None
+                ),
+                "retrieved_chunks": result.get("retrieved_chunks", 0),
+                "top_k": request.top_k,
+            }
+        )
+
+        # Save the audit record
+        db.commit()
+
+        return {
+            "success": True,
+            "data": result
+        }
+
+    except ValueError as error:
+        db.rollback()
+
+        _record_chat_failure(
+            db=db,
+            user_id=user_id,
+            workspace_id=workspace_id,
+            document_id=document_id,
+            top_k=request.top_k,
+            status_code=400,
+            error=error,
+        )
+
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
+
+    except Exception as error:
+        db.rollback()
+
+        _record_chat_failure(
+            db=db,
+            user_id=user_id,
+            workspace_id=workspace_id,
+            document_id=document_id,
+            top_k=request.top_k,
+            status_code=500,
+            error=error,
+        )
+
+        raise
+
+===== backend/app/api/routes/documents.py =====
+import logging
+from pathlib import Path
+from uuid import UUID, uuid4
+
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    UploadFile,
+)
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app.database import SessionLocal
+from app.models.document import Document
+from app.models.document_chunk import DocumentChunk
+from app.models.user import User
+from app.core.security import get_current_user
+from app.core.workspace_access import require_workspace_member
+from app.services.document_processor import process_document
+from app.services.text_chunker import chunk_text
+from app.services.embedding_storage_service import store_document_chunks
+from app.services.audit_service import create_audit_log
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+UPLOAD_DIR = Path(__file__).resolve().parents[2] / "storage" / "uploads"
+MAX_FILE_SIZE = 10 * 1024 * 1024
+
+ALLOWED_EXTENSIONS = {".pdf", ".docx"}
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def _mark_processing_failed(
+    db: Session,
+    document_id: UUID,
+    user_id: UUID,
+    workspace_id: UUID,
+    filename: str,
+    file_type: str,
+    file_size: int,
+    error: Exception,
+) -> None:
+    """
+    Mark a document as failed and record document.processing_failed.
+
+    - Removes any chunks already stored for the document, so a failed
+      document can never be used for AI answers.
+    - Stores only the error class name, never the error message, because
+      parser errors can contain document text.
+    - An audit/database failure here is logged and never masks the
+      original processing error.
+    """
+    try:
+        db.query(DocumentChunk).filter(
+            DocumentChunk.document_id == document_id
+        ).delete(synchronize_session=False)
+
+        failed_document = db.get(Document, document_id)
+
+        if failed_document is not None:
+            failed_document.status = "failed"
+
+        create_audit_log(
+            db=db,
+            user_id=user_id,
+            action="document.processing_failed",
+            resource_type="document",
+            resource_id=document_id,
+            details={
+                "filename": filename,
+                "file_type": file_type,
+                "file_size": file_size,
+                "workspace_id": str(workspace_id),
+                "error_type": type(error).__name__,
+            },
+        )
+
+        db.commit()
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception(
+            "Failed to record document.processing_failed for document %s.",
+            document_id,
+        )
+
+
+@router.post("/documents/upload")
+def upload_document(
+    file: UploadFile = File(...),
+    workspace_id: UUID = Form(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    original_name = Path(file.filename or "").name
+    extension = Path(original_name).suffix.lower()
+
+    if not original_name:
+        raise HTTPException(
+            status_code=400,
+            detail="A valid filename is required."
+        )
+
+    if extension not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail="Only PDF and DOCX files are supported."
+        )
+
+    # Captured once, so error handling never depends on expired ORM objects.
+    user_id = current_user.id
+
+    # Uploading changes the knowledge base: editors and above.
+    require_workspace_member(db, workspace_id, user_id, minimum_role="editor")
+
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+    stored_name = f"{uuid4()}{extension}"
+    file_path = UPLOAD_DIR / stored_name
+    file_size = 0
+    document = None
+    document_id = None
+
+    try:
+        with file_path.open("wb") as destination:
+            while True:
+                content = file.file.read(1024 * 1024)
+
+                if not content:
+                    break
+
+                file_size += len(content)
+
+                if file_size > MAX_FILE_SIZE:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="Maximum upload size is 10 MB."
+                    )
+
+                destination.write(content)
+
+        if file_size == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="The uploaded file is empty."
+            )
+
+        document = Document(
+            filename=original_name,
+            file_type=extension.lstrip("."),
+            file_size=file_size,
+            storage_path=str(file_path),
+            status="processing",
+            workspace_id=workspace_id,
+            uploaded_by=user_id,
+        )
+
+        db.add(document)
+        db.commit()
+        db.refresh(document)
+
+        document_id = document.id
+
+        processed = process_document(str(file_path))
+
+        chunks = chunk_text(
+            processed["pages"],
+            chunk_size=1000,
+            overlap=200
+        )
+
+        if not chunks:
+            raise ValueError("No readable text found in the document.")
+
+        stored_chunks = store_document_chunks(
+            db=db,
+            document_id=document.id,
+            chunks=chunks
+        )
+
+        document.status = "completed"
+
+        # Record successful document upload in the audit log.
+        create_audit_log(
+            db=db,
+            user_id=user_id,
+            action="document.uploaded",
+            resource_type="document",
+            resource_id=document.id,
+            details={
+                "filename": document.filename,
+                "file_type": document.file_type,
+                "file_size": document.file_size,
+                "total_chunks": stored_chunks,
+                "workspace_id": str(workspace_id),
+            }
+        )
+
+        # Save document status and audit entry together.
+        db.commit()
+        db.refresh(document)
+
+        return {
+            "success": True,
+            "message": "Document uploaded and processed successfully.",
+            "data": {
+                "document_id": str(document.id),
+                "filename": document.filename,
+                "file_type": document.file_type,
+                "file_size": document.file_size,
+                "total_chunks": stored_chunks,
+                "status": document.status,
+            }
+        }
+
+    except HTTPException:
+        if document is not None:
+            db.delete(document)
+            db.commit()
+
+        if file_path.exists():
+            file_path.unlink()
+
+        raise
+
+    except Exception as error:
+        db.rollback()
+
+        # The document row was already committed as "processing".
+        # Without this, it would stay "processing" forever.
+        if document_id is not None:
+            _mark_processing_failed(
+                db=db,
+                document_id=document_id,
+                user_id=user_id,
+                workspace_id=workspace_id,
+                filename=original_name,
+                file_type=extension.lstrip("."),
+                file_size=file_size,
+                error=error,
+            )
+
+        logger.exception("Document processing failed.")
+
+        if file_path.exists():
+            file_path.unlink()
+
+        raise HTTPException(
+            status_code=500,
+            detail="Document processing failed."
+        ) from error
+
+    finally:
+        file.file.close()
+
+
+@router.get("/documents")
+def list_documents(
+    workspace_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    # Any member may see the workspace's documents.
+    require_workspace_member(db, workspace_id, current_user.id, minimum_role="viewer")
+
+    documents = (
+        db.query(Document)
+        .filter(Document.workspace_id == workspace_id)
+        .order_by(Document.created_at.desc())
+        .all()
+    )
+
+    return {
+        "success": True,
+        "total_documents": len(documents),
+        "data": [
+            {
+                "document_id": str(document.id),
+                "filename": document.filename,
+                "file_type": document.file_type,
+                "file_size": document.file_size,
+                "status": document.status,
+                "workspace_id": str(document.workspace_id),
+                "uploaded_by": str(document.uploaded_by),
+            }
+            for document in documents
+        ]
+    }
+
+===== backend/app/schemas/chat.py =====
+
+from pydantic import BaseModel, Field
+from typing import Optional
+from uuid import UUID
+
+
+class ChatRequest(BaseModel):
+    question: str = Field(
+        ...,
+        min_length=1,
+        max_length=2000,
+        description="User question about uploaded documents"
+        
+    )
+
+    document_id: Optional[str] = Field(
+        default=None,
+        description="Optional document UUID to restrict the search"
+    )
+
+    top_k: int = Field(
+        default=3,
+        ge=1,
+        le=10,
+        description="Number of relevant document chunks to retrieve"
+    )
+
+    workspace_id: UUID | None = None
+
+    
+
+
+===== backend/app/main.py =====
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from app.core.config import settings
+
+from app.api.routes.chat import router as chat_router
+from app.api.routes.documents import router as documents_router
+from app.api.routes.auth import router as auth_router
+from app.api.routes.audit import router as audit_router
+from app.api.routes.account_sessions import router as account_sessions_router
+from app.api.routes.workspaces import router as workspaces_router
+from app.api.routes.invitations import router as invitations_router
+from app.api.routes.members import router as members_router
+from app.api.routes.organizations import router as organizations_router
+
+app = FastAPI(
+    title=settings.app_name,
+    description="Enterprise Knowledge Intelligence Platform",
+    version="1.0.0"
+)
+
+# API Routes
+app.include_router(
+    auth_router,
+    prefix="/api/v1",
+    tags=["Authentication"]
+)
+
+app.include_router(
+    chat_router,
+    prefix="/api/v1",
+    tags=["Chat"]
+)
+
+app.include_router(
+    documents_router,
+    prefix="/api/v1",
+    tags=["Documents"]
+)
+
+app.include_router(
+    audit_router,
+    prefix="/api/v1",
+    tags=["Audit Logs"]
+)
+
+app.include_router(
+    account_sessions_router,
+    prefix="/api/v1",
+    tags=["Account Sessions"]
+)
+
+app.include_router(
+    workspaces_router,
+    prefix="/api/v1",
+    tags=["Workspaces"]
+)
+
+app.include_router(
+    invitations_router,
+    prefix="/api/v1",
+    tags=["Invitations"]
+)
+
+app.include_router(
+    members_router,
+    prefix="/api/v1",
+    tags=["Members"]
+)
+
+app.include_router(
+    organizations_router,
+    prefix="/api/v1",
+    tags=["Organizations"]
+)
+
+
+# Frontend communication
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"]
+)
+
+
+
+@app.get("/")
+def root():
+    return {
+        "application": "NEXUS AI",
+        "message": "Enterprise AI Platform is running!",
+        "status": "online"
+    }
+
+
+@app.get("/api/v1/health")
+def health_check():
+    return {
+        "status": "healthy",
+        "backend": "running",
+        "application": "NEXUS AI"
+    }
+
+
+===== frontend/src/App.tsx =====
+import { useCallback, useEffect, useState } from 'react'
+import {
+  BrainCircuit,
+  Server,
+  Activity,
+  RefreshCw,
+  CheckCircle2,
+  XCircle,
+  MessageSquare,
+  Files,
+  LogOut,
+  Loader2,
+  KeyRound,
+  MonitorSmartphone,
+  UserPlus,
+  Users,
+  Settings,
+} from 'lucide-react'
+
+import { checkBackendHealth } from './services/api'
+import { onSessionExpired } from './services/session'
+import {
+  logoutUser,
+  restoreSession,
+  type AuthUser,
+} from './services/authService'
+import ChatWindow from './components/chat/ChatWindow'
+import DocumentLibrary from './components/documents/DocumentLibrary'
+import DocumentUpload from './components/documents/DocumentUpload'
+import AuthPage from './components/auth/AuthPage'
+import ChangePasswordDialog from './components/auth/ChangePasswordDialog'
+import EmailVerificationBanner from './components/auth/EmailVerificationBanner'
+import SessionsDialog from './components/auth/SessionsDialog'
+import WorkspaceSwitcher, {
+  rememberWorkspace,
+} from './components/workspaces/WorkspaceSwitcher'
+import InviteDialog from './components/invitations/InviteDialog'
+import MembersDialog from './components/workspaces/MembersDialog'
+import WorkspaceSettingsDialog from './components/workspaces/WorkspaceSettingsDialog'
+import type {
+  WorkspaceRole,
+  WorkspaceSummary,
+} from './services/workspaceService'
+
+// Keys used by the previous sessionStorage-based login. Removed on start.
+const LEGACY_STORAGE_KEYS = ['nexus_user', 'nexus_token', 'nexus_workspace_id']
+
+function App() {
+  const [user, setUser] = useState<AuthUser | null>(null)
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null)
+  const [workspaceRole, setWorkspaceRole] = useState<WorkspaceRole | null>(null)
+  const [workspaceName, setWorkspaceName] = useState('')
+  const [inviteOpen, setInviteOpen] = useState(false)
+  const [membersOpen, setMembersOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [restoringSession, setRestoringSession] = useState(true)
+
+  const [status, setStatus] = useState('Checking...')
+  const [loading, setLoading] = useState(true)
+  const [selectedDocumentId, setSelectedDocumentId] =
+    useState<string | null>(null)
+  const [libraryVersion, setLibraryVersion] = useState(0)
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false)
+  const [sessionsOpen, setSessionsOpen] = useState(false)
+
+  const resetSessionState = () => {
+    setUser(null)
+    setWorkspaceId(null)
+    setWorkspaceRole(null)
+    setWorkspaceName('')
+    setInviteOpen(false)
+    setMembersOpen(false)
+    setSettingsOpen(false)
+    setSelectedDocumentId(null)
+    setChangePasswordOpen(false)
+    setSessionsOpen(false)
+  }
+
+  // Restore the session from the refresh cookie after a page reload.
+  useEffect(() => {
+    LEGACY_STORAGE_KEYS.forEach((key) => sessionStorage.removeItem(key))
+
+    let cancelled = false
+
+    restoreSession()
+      .then((response) => {
+        if (cancelled) return
+        setUser(response.data.user)
+        setWorkspaceId(response.data.workspace.id)
+      })
+      .catch(() => {
+        // No valid session: show the sign-in page.
+      })
+      .finally(() => {
+        if (!cancelled) setRestoringSession(false)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // If the session can't be renewed (expired, ended elsewhere), sign out.
+  useEffect(() => {
+    onSessionExpired(resetSessionState)
+    return () => onSessionExpired(null)
+  }, [])
+
+  const checkConnection = async () => {
+    setLoading(true)
+
+    try {
+      const data = await checkBackendHealth()
+      setStatus(data.status === 'healthy' ? 'Connected' : 'Degraded')
+    } catch (error) {
+      console.error('Backend connection failed:', error)
+      setStatus('Offline')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    void checkConnection()
+  }, [])
+
+  const handleAuthenticated = (
+    authenticatedUser: AuthUser,
+    _token: string,
+    workspace: { id: string; name: string }
+  ) => {
+    // The access token is already held in memory by authService.
+    setUser(authenticatedUser)
+    setWorkspaceId(workspace.id)
+  }
+
+  // Switching workspace: documents, selection and chat all follow it.
+  const handleSelectWorkspace = useCallback(
+    (workspace: WorkspaceSummary) => {
+      setWorkspaceId(workspace.id)
+      setWorkspaceRole(workspace.role)
+      setWorkspaceName(workspace.name)
+      setSelectedDocumentId(null)
+      setLibraryVersion((version) => version + 1)
+
+      if (user) rememberWorkspace(user.id, workspace.id)
+    },
+    [user]
+  )
+
+  const handleLogout = async () => {
+    try {
+      await logoutUser()
+    } catch (error) {
+      console.error('Sign-out request failed:', error)
+    } finally {
+      resetSessionState()
+    }
+  }
+
+  if (restoringSession) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#08090d] text-gray-400">
+        <div className="flex items-center gap-3 text-sm">
+          <Loader2 size={18} className="animate-spin text-violet-400" />
+          Restoring your session...
+        </div>
+      </main>
+    )
+  }
+
+  if (!user || !workspaceId) {
+    return <AuthPage onAuthenticated={handleAuthenticated} />
+  }
+
+  const connected = status === 'Connected'
+
+  return (
+    <main className="min-h-screen bg-[#08090d] text-white">
+      <div className="mx-auto max-w-6xl px-6 py-12">
+
+        {/* HEADER */}
+        <header className="flex flex-wrap items-center justify-between gap-5">
+          <div className="flex items-center gap-4">
+            <div className="rounded-xl bg-violet-500/10 p-3">
+              <BrainCircuit size={30} className="text-violet-400" />
+            </div>
+
+            <div>
+              <h1 className="text-2xl font-bold">NEXUS AI</h1>
+              <p className="text-sm text-gray-500">
+                Enterprise Knowledge Intelligence
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4">
+            <WorkspaceSwitcher
+              key={user.id}
+              userId={user.id}
+              currentWorkspaceId={workspaceId}
+              onSelect={handleSelectWorkspace}
+            />
+
+            <div className="text-right">
+              <p className="text-sm font-semibold">{user.full_name}</p>
+              <p className="text-xs text-gray-500">{user.email}</p>
+            </div>
+
+            <button
+              onClick={() => setMembersOpen(true)}
+              className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-sm transition hover:bg-white/10"
+            >
+              <Users size={16} />
+              Members
+            </button>
+
+            {(workspaceRole === 'owner' || workspaceRole === 'admin') && (
+              <button
+                onClick={() => setSettingsOpen(true)}
+                aria-label="Workspace settings"
+                className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-sm transition hover:bg-white/10"
+              >
+                <Settings size={16} />
+                Settings
+              </button>
+            )}
+
+            {(workspaceRole === 'owner' || workspaceRole === 'admin') && (
+              <button
+                onClick={() => setInviteOpen(true)}
+                className="flex items-center gap-2 rounded-lg border border-violet-500/30 bg-violet-500/10 px-4 py-2 text-sm text-violet-200 transition hover:bg-violet-500/20"
+              >
+                <UserPlus size={16} />
+                Invite
+              </button>
+            )}
+
+            <button
+              onClick={() => setSessionsOpen(true)}
+              className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-sm transition hover:bg-white/10"
+            >
+              <MonitorSmartphone size={16} />
+              Sessions
+            </button>
+
+            <button
+              onClick={() => setChangePasswordOpen(true)}
+              className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-sm transition hover:bg-white/10"
+            >
+              <KeyRound size={16} />
+              Change password
+            </button>
+
+            <button
+              onClick={() => void handleLogout()}
+              className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-sm transition hover:bg-white/10"
+            >
+              <LogOut size={16} />
+              Logout
+            </button>
+          </div>
+        </header>
+
+        {/* EMAIL VERIFICATION */}
+        {!user.email_verified && (
+          <EmailVerificationBanner
+            email={user.email}
+            onVerified={() =>
+              setUser((current) =>
+                current ? { ...current, email_verified: true } : current
+              )
+            }
+          />
+        )}
+
+        {/* HERO SECTION */}
+        <section className="mt-20 max-w-3xl">
+          <p className="text-sm font-medium tracking-widest text-violet-400">
+            INTELLIGENT DOCUMENT SYSTEM
+          </p>
+
+          <h2 className="mt-5 text-5xl font-bold leading-tight">
+            Your knowledge.
+            <span className="block bg-gradient-to-r from-violet-400 to-blue-400 bg-clip-text text-transparent">
+              Connected with AI.
+            </span>
+          </h2>
+
+          <p className="mt-6 max-w-xl leading-7 text-gray-400">
+            Interact with your enterprise documents using
+            Retrieval Augmented Generation. Ask questions,
+            discover relevant information and explore
+            source-backed AI responses.
+          </p>
+        </section>
+
+        {/* INFRASTRUCTURE STATUS */}
+        <section className="mt-16">
+          <div className="mb-6 flex items-center justify-between">
+            <h3 className="font-semibold">Infrastructure Status</h3>
+
+            <button
+              onClick={checkConnection}
+              disabled={loading}
+              className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-sm transition hover:bg-white/10"
+            >
+              <RefreshCw
+                size={15}
+                className={loading ? 'animate-spin' : ''}
+              />
+              Refresh
+            </button>
+          </div>
+
+          <div className="grid gap-5 md:grid-cols-2">
+
+            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-7">
+              <div className="flex justify-between">
+                <Server size={25} className="text-violet-400" />
+
+                {loading ? (
+                  <span className="text-sm text-yellow-400">Checking</span>
+                ) : connected ? (
+                  <CheckCircle2 className="text-emerald-400" />
+                ) : (
+                  <XCircle className="text-red-400" />
+                )}
+              </div>
+
+              <h3 className="mt-7 text-xl font-semibold">FastAPI Backend</h3>
+              <p className="mt-2 text-sm text-gray-500">
+                Python API infrastructure
+              </p>
+
+              <p className={`mt-5 text-sm font-medium ${
+                connected ? 'text-emerald-400' : 'text-red-400'
+              }`}>
+                {status}
+              </p>
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-7">
+              <Activity size={25} className="text-blue-400" />
+
+              <h3 className="mt-7 text-xl font-semibold">Application</h3>
+              <p className="mt-2 text-sm text-gray-500">
+                React frontend infrastructure
+              </p>
+
+              <p className="mt-5 text-sm font-medium text-emerald-400">
+                Running
+              </p>
+            </div>
+
+          </div>
+        </section>
+
+        {/* DOCUMENT LIBRARY */}
+        <section id="documents" className="mt-20">
+          <div className="mb-7">
+            <div className="flex items-center gap-3">
+              <Files className="text-violet-400" size={23} />
+              <h2 className="text-2xl font-bold">Knowledge Base</h2>
+            </div>
+
+            <p className="mt-3 text-sm text-gray-500">
+              View and manage your uploaded enterprise documents.
+            </p>
+          </div>
+
+          {workspaceRole === 'viewer' ? (
+            <p className="rounded-xl border border-white/10 bg-white/[0.03] px-5 py-4 text-sm text-gray-400">
+              You have view-only access to this workspace. Ask an admin for
+              editor access to upload documents.
+            </p>
+          ) : (
+            <DocumentUpload
+              workspaceId={workspaceId}
+              onUploadComplete={() => setLibraryVersion((version) => version + 1)}
+            />
+          )}
+
+          <div className="mt-8">
+            <DocumentLibrary
+              key={`${workspaceId}:${libraryVersion}`}
+              workspaceId={workspaceId}
+              selectedDocumentId={selectedDocumentId}
+              onSelectDocument={setSelectedDocumentId}
+            />
+          </div>
+        </section>
+
+        {/* AI CHAT */}
+        <section id="ai-chat" className="mt-24">
+          <div className="mb-7">
+            <div className="flex items-center gap-3">
+              <MessageSquare className="text-violet-400" size={23} />
+              <h2 className="text-2xl font-bold">
+                AI Knowledge Assistant
+              </h2>
+            </div>
+
+            <p className="mt-3 text-sm text-gray-500">
+              Ask questions and get intelligent answers from your documents.
+            </p>
+          </div>
+
+          <ChatWindow
+            key={workspaceId}
+            workspaceId={workspaceId}
+            selectedDocumentId={selectedDocumentId}
+          />
+        </section>
+
+        <ChangePasswordDialog
+          open={changePasswordOpen}
+          onClose={() => setChangePasswordOpen(false)}
+        />
+
+        <SessionsDialog
+          open={sessionsOpen}
+          onClose={() => setSessionsOpen(false)}
+        />
+
+        <MembersDialog
+          open={membersOpen}
+          onClose={() => setMembersOpen(false)}
+          workspaceId={workspaceId}
+          workspaceName={workspaceName}
+          onLeft={() => {
+            // Forget the left workspace and reload into the default one.
+            if (user) rememberWorkspace(user.id, '')
+            window.location.assign('/')
+          }}
+        />
+
+        {(workspaceRole === 'owner' || workspaceRole === 'admin') && (
+          <WorkspaceSettingsDialog
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            workspaceId={workspaceId}
+            myRole={workspaceRole}
+            onChanged={() => window.location.reload()}
+            onDeleted={() => {
+              // Forget the deleted workspace and reload into the default one.
+              if (user) rememberWorkspace(user.id, '')
+              window.location.assign('/')
+            }}
+          />
+        )}
+
+        {(workspaceRole === 'owner' || workspaceRole === 'admin') && (
+          <InviteDialog
+            open={inviteOpen}
+            onClose={() => setInviteOpen(false)}
+            workspaceId={workspaceId}
+            workspaceName={workspaceName}
+            myRole={workspaceRole}
+          />
+        )}
+
+        <footer className="mt-24 border-t border-white/10 pt-6 text-xs text-gray-600">
+          NEXUS AI Â© 2026
+
+          <span className="float-right">
+            Intelligent systems. Connected knowledge.
+          </span>
+        </footer>
+
+      </div>
+    </main>
+  )
+}
+
+export default App
+
+===== frontend/src/index.css =====
+
+@import "tailwindcss";
+
+:root {
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  color: #f8fafc;
+  background: #08090d;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  min-height: 100vh;
+  background: #08090d;
+}
+
+button {
+  cursor: pointer;
+}
+
+
+===== frontend/package.json =====
+{
+  "name": "frontend",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "lint": "oxlint",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "axios": "^1.21.1",
+    "framer-motion": "^14.14.0",
+    "lucide-react": "^1.85.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-dropzone": "^20.2.1",
+    "react-markdown": "^10.1.0",
+    "react-router-dom": "^7.18.7",
+    "recharts": "^3.11.3",
+    "remark-gfm": "^4.0.1",
+    "tailwindcss": "^4.3.5",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/devtools": "^0.8.3",
+    "@vitejs/devtools-rolldown": "^0.8.3",
+    "@vitejs/devtools-vite": "^0.8.3",
+    "@vitejs/plugin-react": "^6.3.0",
+    "oxlint": "^1.94.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0"
+  }
+}
+
+
+===== frontend/src/services/chatService.ts =====
+import { api } from './api'
+
+// Chat request
+export interface ChatRequest {
+  question: string
+  /** Workspace to search. Always sent by the app. */
+  workspace_id?: string
+  document_id?: string
+  top_k?: number
+}
+
+// Source references
+export interface ChatSource {
+  chunk_id: string
+  document_id: string
+  chunk_index: number
+  page_number: number | null
+  similarity_score: number
+}
+
+// Chat response
+export interface ChatResponse {
+  question: string
+  answer: string
+  sources: ChatSource[]
+  retrieved_chunks: number
+}
+
+// Backend API response
+interface ChatApiResponse {
+  success: boolean
+  data: ChatResponse
+}
+
+// Send authenticated chat request (token added by the api interceptor)
+export const sendChatMessage = async (
+  request: ChatRequest
+): Promise<ChatResponse> => {
+  const response = await api.post<ChatApiResponse>('/chat', request, {
+    // Local AI generation can take longer than the default 15 seconds,
+    // especially the first answer while the model loads.
+    timeout: 120000,
+  })
+
+  return response.data.data
+}
+
+===== frontend/src/services/documentService.ts =====
+import { api } from './api'
+
+export interface DocumentItem {
+  document_id: string
+  filename: string
+  file_type: string
+  file_size: number
+  status: string
+  workspace_id: string
+  uploaded_by: string
+}
+
+export interface DocumentListResponse {
+  success: boolean
+  total_documents: number
+  data: DocumentItem[]
+}
+
+// Token is added automatically by the api interceptor.
+export const getDocuments = async (
+  workspaceId: string
+): Promise<DocumentListResponse> => {
+  const response = await api.get<DocumentListResponse>('/documents', {
+    params: {
+      workspace_id: workspaceId,
+    },
+  })
+
+  return response.data
+}
+
+===== frontend/src/services/uploadService.ts =====
+import { api } from './api'
+
+export interface UploadDocumentResponse {
+  success: boolean
+  message: string
+  data: {
+    document_id: string
+    filename: string
+    file_type: string
+    file_size: number
+    total_chunks: number
+    status: string
+  }
+}
+
+// Token is added automatically by the api interceptor.
+export const uploadDocument = async (
+  file: File,
+  workspaceId: string
+): Promise<UploadDocumentResponse> => {
+  const formData = new FormData()
+
+  formData.append('file', file)
+  formData.append('workspace_id', workspaceId)
+
+  const response = await api.post<UploadDocumentResponse>(
+    '/documents/upload',
+    formData,
+    {
+      // Text extraction and embedding can take a while for large files.
+      timeout: 300000,
+    }
+  )
+
+  return response.data
+}
