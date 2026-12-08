@@ -1,22 +1,20 @@
 import { api } from './api'
+import type { DocumentItem } from './documentService'
 
 export interface UploadDocumentResponse {
   success: boolean
   message: string
-  data: {
-    document_id: string
-    filename: string
-    file_type: string
-    file_size: number
-    total_chunks: number
-    status: string
-  }
+  data: DocumentItem
 }
 
-// Token is added automatically by the api interceptor.
+/**
+ * Upload one file. The server answers as soon as the file is saved
+ * (status "processing"); text extraction continues in the background.
+ */
 export const uploadDocument = async (
   file: File,
-  workspaceId: string
+  workspaceId: string,
+  onProgress?: (percent: number) => void
 ): Promise<UploadDocumentResponse> => {
   const formData = new FormData()
 
@@ -27,8 +25,12 @@ export const uploadDocument = async (
     '/documents/upload',
     formData,
     {
-      // Text extraction and embedding can take a while for large files.
-      timeout: 300000,
+      timeout: 120000,
+      onUploadProgress: (event) => {
+        if (onProgress && event.total) {
+          onProgress(Math.round((event.loaded / event.total) * 100))
+        }
+      },
     }
   )
 
