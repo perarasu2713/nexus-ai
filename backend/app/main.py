@@ -11,6 +11,7 @@ from app.api.routes.account_sessions import router as account_sessions_router
 from app.api.routes.workspaces import router as workspaces_router
 from app.api.routes.invitations import router as invitations_router
 from app.api.routes.members import router as members_router
+from app.api.routes.organizations import router as organizations_router
 
 app = FastAPI(
     title=settings.app_name,
@@ -65,6 +66,12 @@ app.include_router(
     members_router,
     prefix="/api/v1",
     tags=["Members"]
+)
+
+app.include_router(
+    organizations_router,
+    prefix="/api/v1",
+    tags=["Organizations"]
 )
 
 

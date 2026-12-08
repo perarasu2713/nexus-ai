@@ -11,6 +11,7 @@ from app.models.password_reset_token import PasswordResetToken
 from app.models.email_verification_token import EmailVerificationToken
 from app.models.workspace_member import WorkspaceMember
 from app.models.workspace_invitation import WorkspaceInvitation
+from app.models.organization import Organization, OrganizationInvitation, OrganizationMember
 
 __all__ = [
     "User",
@@ -25,4 +26,5 @@ __all__ = [
     "EmailVerificationToken",
     "WorkspaceMember",
     "WorkspaceInvitation",
+    "Organization", "OrganizationMember", "OrganizationInvitation",
 ]

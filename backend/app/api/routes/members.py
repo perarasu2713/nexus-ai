@@ -223,7 +223,17 @@ def leave_workspace(
 ):
     """Leave a workspace. The owner must transfer ownership first."""
     user_id = current_user.id
-    membership = require_workspace_member(db, workspace_id, user_id)
+    require_workspace_member(db, workspace_id, user_id)
+
+    # Only a DIRECT membership can be left (organization admins have no
+    # membership row to remove).
+    membership = get_membership(db, workspace_id, user_id)
+
+    if membership is None:
+        raise HTTPException(
+            status_code=400,
+            detail="You are not a direct member of this workspace.",
+        )
 
     if membership.role == "owner":
         raise HTTPException(

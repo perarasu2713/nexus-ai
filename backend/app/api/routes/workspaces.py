@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from app.core.security import get_current_user
 from app.core.workspace_access import get_membership, require_workspace_member
 from app.database import SessionLocal
+from app.models.organization import Organization, OrganizationMember
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.models.workspace_invitation import WorkspaceInvitation
@@ -90,6 +91,8 @@ def _workspace_payload(
     workspace: Workspace,
     role: str,
     member_count: int,
+    organization_name: str | None = None,
+    via_organization: bool = False,
 ) -> dict[str, Any]:
     return {
         "id": str(workspace.id),
@@ -97,6 +100,10 @@ def _workspace_payload(
         "description": workspace.description,
         "role": role,
         "member_count": member_count,
+        "organization_id": str(workspace.organization_id) if workspace.organization_id else None,
+        "organization_name": organization_name,
+        # True when access comes from being an organization owner/admin.
+        "via_organization": via_organization,
         "created_at": workspace.created_at.isoformat() if workspace.created_at else None,
         "updated_at": workspace.updated_at.isoformat() if workspace.updated_at else None,
     }
@@ -107,7 +114,13 @@ def list_my_workspaces(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Every workspace the user is a member of, owned ones first."""
+    """
+    Every workspace the user can access: direct memberships, plus every
+    workspace of organizations where the user is an owner or admin.
+    Owned workspaces first.
+    """
+    user_id = current_user.id
+
     member_counts = (
         db.query(
             WorkspaceMember.workspace_id.label("workspace_id"),
@@ -117,12 +130,13 @@ def list_my_workspaces(
         .subquery()
     )
 
-    rows = (
-        db.query(Workspace, WorkspaceMember.role, member_counts.c.member_count)
+    direct_rows = (
+        db.query(Workspace, WorkspaceMember.role, member_counts.c.member_count, Organization.name)
         .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
         .join(member_counts, member_counts.c.workspace_id == Workspace.id)
+        .outerjoin(Organization, Organization.id == Workspace.organization_id)
         .filter(
-            WorkspaceMember.user_id == current_user.id,
+            WorkspaceMember.user_id == user_id,
             Workspace.deleted_at.is_(None),
         )
         .order_by(Workspace.created_at.asc())
@@ -130,9 +144,40 @@ def list_my_workspaces(
     )
 
     workspaces = [
-        _workspace_payload(workspace, role, count)
-        for workspace, role, count in rows
+        _workspace_payload(workspace, role, count, org_name)
+        for workspace, role, count, org_name in direct_rows
     ]
+    seen = {workspace.id for workspace, _, _, _ in direct_rows}
+
+    # Organization owners/admins also see every workspace of their organizations.
+    org_rows = (
+        db.query(Workspace, member_counts.c.member_count, Organization.name)
+        .join(Organization, Organization.id == Workspace.organization_id)
+        .join(OrganizationMember, OrganizationMember.organization_id == Organization.id)
+        .outerjoin(member_counts, member_counts.c.workspace_id == Workspace.id)
+        .filter(
+            OrganizationMember.user_id == user_id,
+            OrganizationMember.role.in_(("owner", "admin")),
+            Workspace.deleted_at.is_(None),
+        )
+        .order_by(Workspace.created_at.asc())
+        .all()
+    )
+
+    by_id = {item["id"]: item for item in workspaces}
+
+    for workspace, count, org_name in org_rows:
+        if workspace.id in seen:
+            # Upgrade a lower direct role (viewer/editor) to admin.
+            item = by_id[str(workspace.id)]
+            if item["role"] in ("viewer", "editor"):
+                item["role"] = "admin"
+                item["via_organization"] = True
+            continue
+        seen.add(workspace.id)
+        workspaces.append(
+            _workspace_payload(workspace, "admin", count or 0, org_name, via_organization=True)
+        )
 
     # Owned workspaces first, then the rest in creation order.
     workspaces.sort(key=lambda item: item["role"] != "owner")
@@ -247,16 +292,23 @@ def get_workspace(
     current_user: User = Depends(get_current_user),
 ):
     """Workspace details for any member."""
-    membership = require_workspace_member(db, workspace_id, current_user.id)
+    access = require_workspace_member(db, workspace_id, current_user.id)
     workspace = db.get(Workspace, workspace_id)
+    organization = (
+        db.get(Organization, workspace.organization_id)
+        if workspace.organization_id
+        else None
+    )
 
     return {
         "success": True,
         "data": {
             "workspace": _workspace_payload(
                 workspace,
-                membership.role,
+                access.role,
                 _member_count(db, workspace_id),
+                organization.name if organization else None,
+                access.via_organization,
             )
         },
     }

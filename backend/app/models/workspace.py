@@ -52,3 +52,17 @@ class Workspace(Base):
         ),
         nullable=True,
     )
+
+
+    # Organization that owns this workspace. NULL = personal workspace.
+    # RESTRICT: an organization that still has workspaces cannot be deleted.
+    organization_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "organizations.id",
+            ondelete="RESTRICT",
+            name="fk_workspaces_organization_id_organizations",
+        ),
+        nullable=True,
+        index=True,
+    )
