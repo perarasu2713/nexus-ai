@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
 import { BrainCircuit, Loader2, Menu } from 'lucide-react'
 
 import { checkBackendHealth } from './services/api'
@@ -30,6 +30,9 @@ import DashboardPage from './pages/DashboardPage'
 import DocumentsPage from './pages/DocumentsPage'
 import QuizPage from './pages/QuizPage'
 
+// three.js is large: load the Galaxy only when it is opened.
+const GalaxyPage = lazy(() => import('./pages/GalaxyPage'))
+
 // Keys used by the previous sessionStorage-based login. Removed on start.
 const LEGACY_STORAGE_KEYS = ['nexus_user', 'nexus_token', 'nexus_workspace_id']
 
@@ -38,6 +41,7 @@ const PAGE_TITLES: Record<Page, string> = {
   chat: 'AI Chat',
   documents: 'Documents',
   quiz: 'Quiz Lab',
+  galaxy: 'Knowledge Galaxy',
   activity: 'Activity',
 }
 
@@ -242,7 +246,25 @@ function App() {
           </div>
         )}
 
-        {page === 'chat' ? (
+        {page === 'galaxy' ? (
+          <Suspense
+            fallback={
+              <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-gray-500">
+                <Loader2 size={16} className="animate-spin text-violet-400" /> Launching the Knowledge Galaxy…
+              </div>
+            }
+          >
+          <GalaxyPage
+            key={workspaceId}
+            workspaceId={workspaceId}
+            onAskDocument={(doc) => {
+              setDocumentFilter({ id: doc.id, filename: doc.filename })
+              setPage('chat')
+            }}
+            onGoToDocuments={() => navigate('documents')}
+          />
+          </Suspense>
+        ) : page === 'chat' ? (
           <ChatPage
             key={workspaceId}
             workspaceId={workspaceId}

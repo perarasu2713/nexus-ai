@@ -25,6 +25,7 @@ NEXUS AI answers using **only your documents**, cites the **exact file and page*
 
 ### AI core
 - **Retrieval-Augmented Generation (RAG):** answers grounded only in the workspace's documents
+- **🌌 Knowledge Galaxy:** an interactive **3D map of your knowledge**. Every passage becomes a star placed by its meaning (384-D embeddings → 3-D with **PCA**). Topics form glowing nebulae found with **k-means** and named with **TF-IDF**. *Probe* the galaxy with a question to watch semantic search happen: your query appears as a star and light beams connect it to its nearest passages
 - **⚡ Deep RAG mode:** advanced retrieval pipeline with LLM **multi-query expansion**, **Reciprocal Rank Fusion** across hybrid searches, and **cross-encoder re-ranking** (`ms-marco-MiniLM-L-6-v2`)
 - **🛡️ Grounding verification:** every answer sentence is checked against its sources with embeddings, giving a **confidence score**, and weakly supported sentences are flagged as possible hallucinations
 - **🩻 RAG X-Ray:** a live, animated view of the pipeline under each answer (expand → retrieve → re-rank → generate → verify) with real timings, rewritten queries, per-passage semantic/keyword/re-rank scores, tokens per second and per-sentence grounding. It is saved with every answer
@@ -65,6 +66,10 @@ NEXUS AI answers using **only your documents**, cites the **exact file and page*
 | One-click AI summary | Dashboard |
 |---|---|
 | ![Summary](docs/screenshots/summary.png) | ![Dashboard](docs/screenshots/dashboard.png) |
+
+**Knowledge Galaxy:** every passage is a star, positioned by meaning. Ask a question and watch it find its nearest passages.
+
+![Knowledge Galaxy](docs/screenshots/galaxy.png)
 
 **RAG X-Ray + Deep RAG:** watch the advanced retrieval pipeline run live, with a hallucination check on every answer.
 
@@ -121,7 +126,7 @@ flowchart LR
 
 | Layer | Technology |
 |---|---|
-| Frontend | React 19, TypeScript, Vite, Tailwind CSS 4, pdf.js, react-markdown, react-dropzone, lucide-react |
+| Frontend | React 19, TypeScript, Vite, Tailwind CSS 4, three.js, pdf.js, react-markdown, react-dropzone, lucide-react |
 | Backend | FastAPI, SQLAlchemy 2, Alembic, Pydantic |
 | Database | PostgreSQL (Supabase) + pgvector |
 | AI | Ollama (`qwen2.5:3b`), sentence-transformers (`all-MiniLM-L6-v2`) |
@@ -186,6 +191,8 @@ Open http://localhost:5173 and create an account.
 | `POST` | `/api/v1/conversations` | Start a conversation |
 | `POST` | `/api/v1/conversations/{id}/messages/stream` | Ask a question (SSE streaming answer) |
 | `GET` | `/api/v1/stats?workspace_id=` | Dashboard numbers |
+| `GET` | `/api/v1/galaxy?workspace_id=` | 3-D knowledge map: PCA coordinates, topic clusters |
+| `POST` | `/api/v1/galaxy/probe` | Place a question in the galaxy with its nearest passages |
 | `GET` | `/api/v1/audit-logs` | Your activity log |
 
 The full interactive reference is available at `/docs` while the backend is running.

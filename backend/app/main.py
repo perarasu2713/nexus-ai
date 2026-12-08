@@ -13,6 +13,7 @@ from app.api.routes.members import router as members_router
 from app.api.routes.organizations import router as organizations_router
 from app.api.routes.conversations import router as conversations_router
 from app.api.routes.stats import router as stats_router
+from app.api.routes.galaxy import router as galaxy_router
 
 app = FastAPI(
     title=settings.app_name,
@@ -85,6 +86,12 @@ app.include_router(
     stats_router,
     prefix="/api/v1",
     tags=["Stats"]
+)
+
+app.include_router(
+    galaxy_router,
+    prefix="/api/v1",
+    tags=["Knowledge Galaxy"]
 )
 
 

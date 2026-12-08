@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",
+    "@types/three": "^0.187.0",
     "axios": "^1.21.1",
     "framer-motion": "^14.14.0",
     "lucide-react": "^1.85.0",
@@ -23,6 +24,7 @@
     "recharts": "^3.11.3",
     "remark-gfm": "^4.0.1",
     "tailwindcss": "^4.3.5",
+    "three": "^0.187.0",
     "zustand": "^5.1.0"
   },
   "devDependencies": {

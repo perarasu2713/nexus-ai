@@ -9,6 +9,7 @@ import {
   LogOut,
   MessageSquare,
   MonitorSmartphone,
+  Orbit,
   Settings,
   UserPlus,
   Users,
@@ -19,7 +20,7 @@ import WorkspaceSwitcher from '../workspaces/WorkspaceSwitcher'
 import type { AuthUser } from '../../services/authService'
 import type { WorkspaceRole, WorkspaceSummary } from '../../services/workspaceService'
 
-export type Page = 'dashboard' | 'chat' | 'documents' | 'quiz' | 'activity'
+export type Page = 'dashboard' | 'chat' | 'documents' | 'quiz' | 'galaxy' | 'activity'
 
 interface SidebarProps {
   user: AuthUser
@@ -43,7 +44,8 @@ const NAV: { page: Page; label: string; icon: typeof LayoutDashboard; badge?: st
   { page: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { page: 'chat', label: 'AI Chat', icon: MessageSquare },
   { page: 'documents', label: 'Documents', icon: Files },
-  { page: 'quiz', label: 'Quiz Lab', icon: GraduationCap, badge: 'NEW' },
+  { page: 'quiz', label: 'Quiz Lab', icon: GraduationCap },
+  { page: 'galaxy', label: 'Knowledge Galaxy', icon: Orbit, badge: '3D' },
   { page: 'activity', label: 'Activity', icon: Activity },
 ]
 
