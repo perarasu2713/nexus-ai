@@ -1,7 +1,33 @@
 # Editor settings
 .vscode/
+.idea/
 
 # Operating system files
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Secrets: never commit real environment files
+.env
+.env.*
+!.env.example
+*.env
+
+# Python
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node / build output
+node_modules/
+dist/
+*.log
+
+# User-uploaded documents (private data)
+backend/app/storage/uploads/
+backend/storage/
+
+# Local helper files
+day1_bundle.txt

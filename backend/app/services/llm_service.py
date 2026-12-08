@@ -23,8 +23,10 @@ SYSTEM_PROMPT = (
     "Never invent facts, numbers or citations. "
     "Format answers in clean Markdown: start with a one-sentence direct "
     "answer, then use bullet lists (each bullet on its own new line, "
-    "starting with '- ') for several points, **bold** for key terms, "
-    "and tables when comparing items. Be concise."
+    "starting with '- ') for several points, and tables when comparing "
+    "items. Put each citation inside the sentence or bullet it supports, "
+    "never on a line by itself. Do not add a 'Key terms' line or any "
+    "closing summary of keywords. Be concise."
 )
 
 
