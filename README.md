@@ -31,6 +31,7 @@ NEXUS AI answers using **only your documents**, cites the **exact file and page*
 - **Streaming answers:** tokens stream live over Server-Sent Events, with a Stop button
 - **Conversation memory:** saved chat history, and follow-up questions understand the previous turns
 - **Regenerate, copy, rename and delete** conversations
+- **🎓 Quiz Lab:** turn any document into an interactive multiple-choice quiz (5, 8 or 10 questions; easy, medium or hard). You get instant feedback with explanations, a score ring with a result rating, a review of your mistakes, and a *View in source* link on every question that opens Source Lens
 - **One-click AI summary:** overview, key points and important details for any document
 - **Ask a single document:** restrict a chat to one file
 - **Local and private:** uses Ollama (`qwen2.5:3b`), with no paid AI APIs
@@ -61,6 +62,10 @@ NEXUS AI answers using **only your documents**, cites the **exact file and page*
 | One-click AI summary | Dashboard |
 |---|---|
 | ![Summary](docs/screenshots/summary.png) | ![Dashboard](docs/screenshots/dashboard.png) |
+
+**Quiz Lab:** the AI writes a quiz from your document, checks your answers, and links every question to its source.
+
+![Quiz Lab](docs/screenshots/quiz-lab.png)
 
 **Source Lens:** verify any answer by seeing the cited passage highlighted in the original PDF.
 
@@ -161,6 +166,7 @@ Open http://localhost:5173 and create an account.
 | `POST` | `/api/v1/documents/upload` | Upload a document (processed in the background) |
 | `GET` | `/api/v1/documents?workspace_id=` | List documents with status |
 | `POST` | `/api/v1/documents/{id}/summary` | AI summary of a document |
+| `POST` | `/api/v1/documents/{id}/quiz` | Generate a multiple-choice quiz (Quiz Lab) |
 | `GET` | `/api/v1/documents/{id}/download` | Download the original file |
 | `GET` | `/api/v1/documents/{id}/chunks/{chunk_id}` | Full text of a cited passage (Source Lens) |
 | `POST` | `/api/v1/conversations` | Start a conversation |
@@ -187,6 +193,7 @@ The full interactive reference is available at `/docs` while the backend is runn
 - [ ] More file types (TXT, Markdown, PPTX)
 - [ ] Row-level security policies in Supabase
 - [ ] Docker Compose setup and CI pipeline
+- [ ] Save quiz history and track progress over time
 - [ ] Usage analytics for workspace admins
 
 ---

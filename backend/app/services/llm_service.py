@@ -220,3 +220,52 @@ def generate_summary(document_text: str) -> str:
 
     except TimeoutError as error:
         raise RuntimeError("Ollama request timed out.") from error
+
+
+def generate_json(
+    system_prompt: str,
+    user_prompt: str,
+    temperature: float = 0.4,
+) -> dict:
+    """
+    Ask the local LLM for a JSON object (Ollama's JSON mode).
+    Raises RuntimeError if Ollama is unavailable or the reply is not valid JSON.
+    """
+
+    payload = {
+        "model": LLM_MODEL,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        "stream": False,
+        "format": "json",
+        "options": {"temperature": temperature, "num_ctx": 6144},
+    }
+
+    try:
+        with urlopen(_build_request(payload), timeout=300) as response:
+            result = json.loads(response.read().decode("utf-8"))
+
+    except HTTPError as error:
+        raise RuntimeError(f"Ollama API error: HTTP {error.code}") from error
+
+    except URLError as error:
+        raise RuntimeError(
+            "Cannot connect to Ollama. Make sure Ollama is running."
+        ) from error
+
+    except TimeoutError as error:
+        raise RuntimeError("Ollama request timed out.") from error
+
+    content = result.get("message", {}).get("content", "")
+
+    try:
+        data = json.loads(content)
+    except json.JSONDecodeError as error:
+        raise RuntimeError("The model returned invalid JSON.") from error
+
+    if not isinstance(data, dict):
+        raise RuntimeError("The model returned an unexpected format.")
+
+    return data

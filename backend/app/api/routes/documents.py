@@ -1,4 +1,6 @@
 import logging
+import random
+from typing import Literal
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -12,6 +14,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -26,7 +29,7 @@ from app.services.document_processor import process_document
 from app.services.text_chunker import chunk_text
 from app.services.embedding_storage_service import store_document_chunks
 from app.services.audit_service import create_audit_log
-from app.services.llm_service import generate_summary
+from app.services.llm_service import generate_json, generate_summary
 
 logger = logging.getLogger(__name__)
 
@@ -584,5 +587,193 @@ def summarize_document(
             "filename": document.filename,
             "summary": summary,
             "partial": partial,
+        },
+    }
+
+
+# ---------- Quiz Lab ----------
+
+QUIZ_TEXT_LIMIT = 7000
+QUIZ_PASSAGE_LIMIT = 1200
+
+QUIZ_SYSTEM_PROMPT = (
+    "You are an expert teacher who writes multiple-choice quiz questions. "
+    "Use only facts stated in the numbered passages you are given. "
+    "Never invent facts. Reply with a single JSON object and nothing else."
+)
+
+DIFFICULTY_GUIDE = {
+    "easy": "simple recall of clearly stated facts",
+    "medium": "understanding of ideas, not just word matching",
+    "hard": "careful reasoning that connects details from the passage",
+}
+
+
+class QuizRequest(BaseModel):
+    count: int = Field(default=5, ge=3, le=10)
+    difficulty: Literal["easy", "medium", "hard"] = "medium"
+
+
+def _pick_quiz_passages(chunks: list) -> list:
+    """Spread passages across the whole document, within the model's context."""
+
+    max_passages = max(1, QUIZ_TEXT_LIMIT // QUIZ_PASSAGE_LIMIT)
+
+    if len(chunks) <= max_passages:
+        return chunks
+
+    step = len(chunks) / max_passages
+    return [chunks[int(i * step)] for i in range(max_passages)]
+
+
+def _clean_question(raw, passages: list) -> dict | None:
+    """Validate one AI question; return None if it is unusable."""
+
+    if not isinstance(raw, dict):
+        return None
+
+    question = str(raw.get("question", "")).strip()
+    options = raw.get("options")
+    answer_index = raw.get("answer_index")
+    explanation = str(raw.get("explanation", "")).strip()
+    source = raw.get("source")
+
+    if not question or not isinstance(options, list) or len(options) != 4:
+        return None
+
+    options = [str(option).strip() for option in options]
+
+    if any(not option for option in options) or len(set(o.lower() for o in options)) != 4:
+        return None
+
+    try:
+        answer_index = int(answer_index)
+        source = int(source)
+    except (TypeError, ValueError):
+        return None
+
+    if not 0 <= answer_index <= 3:
+        return None
+
+    if not 1 <= source <= len(passages):
+        source = 1
+
+    # Shuffle so the correct answer is not always in the same position.
+    correct = options[answer_index]
+    random.shuffle(options)
+
+    passage = passages[source - 1]
+
+    return {
+        "question": question[:500],
+        "options": [option[:300] for option in options],
+        "answer_index": options.index(correct),
+        "explanation": explanation[:600],
+        "source": {
+            "chunk_id": str(passage.id),
+            "page_number": passage.page_number,
+            "snippet": " ".join(passage.content.split())[:220],
+        },
+    }
+
+
+@router.post("/documents/{document_id}/quiz")
+def generate_quiz(
+    document_id: UUID,
+    payload: QuizRequest | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Quiz Lab: generate multiple-choice questions from a processed document.
+    Quizzes are not stored; nothing from the document goes into the audit log.
+    """
+
+    payload = payload or QuizRequest()
+    user_id = current_user.id
+    document = _get_workspace_document(db, document_id, user_id, "viewer")
+
+    if document.status != "completed":
+        raise HTTPException(status_code=400, detail="This document is not ready yet.")
+
+    chunks = (
+        db.query(DocumentChunk)
+        .filter(DocumentChunk.document_id == document.id)
+        .order_by(DocumentChunk.chunk_index.asc())
+        .all()
+    )
+
+    if not chunks:
+        raise HTTPException(status_code=400, detail="This document has no readable text.")
+
+    passages = _pick_quiz_passages(chunks)
+
+    passage_text = "\n\n".join(
+        f"[{i}]{f' (page {p.page_number})' if p.page_number else ''}\n"
+        f"{p.content[:QUIZ_PASSAGE_LIMIT]}"
+        for i, p in enumerate(passages, start=1)
+    )
+
+    user_prompt = (
+        f"PASSAGES:\n{passage_text}\n\n"
+        f"Write exactly {payload.count} multiple-choice questions at "
+        f"{payload.difficulty} difficulty ({DIFFICULTY_GUIDE[payload.difficulty]}).\n"
+        "Rules:\n"
+        "- Each question must be answerable from ONE passage; put that passage number in \"source\".\n"
+        "- Exactly 4 options. Exactly one is correct. Wrong options must be plausible but clearly wrong according to the passage.\n"
+        "- Spread the questions across different passages and topics. No duplicate questions.\n"
+        "- \"explanation\": one short sentence saying why the correct answer is right, based on the passage.\n"
+        'Return JSON exactly like: {"questions": [{"question": "...", "options": ["...", "...", "...", "..."], '
+        '"answer_index": 0, "explanation": "...", "source": 1}]}'
+    )
+
+    try:
+        data = generate_json(QUIZ_SYSTEM_PROMPT, user_prompt)
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error))
+
+    raw_questions = data.get("questions") if isinstance(data.get("questions"), list) else []
+
+    questions = []
+    seen = set()
+
+    for raw in raw_questions:
+        cleaned = _clean_question(raw, passages)
+        if cleaned and cleaned["question"].lower() not in seen:
+            seen.add(cleaned["question"].lower())
+            cleaned["id"] = len(questions) + 1
+            questions.append(cleaned)
+        if len(questions) >= payload.count:
+            break
+
+    if not questions:
+        raise HTTPException(
+            status_code=502,
+            detail="The AI couldn't build a quiz from this document. Please try again.",
+        )
+
+    create_audit_log(
+        db=db,
+        user_id=user_id,
+        action="document.quiz_generated",
+        resource_type="document",
+        resource_id=document.id,
+        details={
+            "workspace_id": str(document.workspace_id),
+            "filename": document.filename,
+            "questions": len(questions),
+            "difficulty": payload.difficulty,
+        },
+    )
+    db.commit()
+
+    return {
+        "success": True,
+        "data": {
+            "document_id": str(document.id),
+            "filename": document.filename,
+            "file_type": document.file_type,
+            "difficulty": payload.difficulty,
+            "questions": questions,
         },
     }

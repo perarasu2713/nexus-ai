@@ -296,3 +296,18 @@ button:disabled {
     animation: none;
   }
 }
+
+/* ---------- Quiz Lab ---------- */
+
+@keyframes nexus-ring-fill {
+  from { stroke-dashoffset: 326.73; }
+}
+
+.quiz-ring {
+  animation: nexus-ring-fill 1.4s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  filter: drop-shadow(0 0 8px rgb(139 92 246 / 0.6));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .quiz-ring { animation: none; }
+}

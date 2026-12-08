@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   FileText,
+  GraduationCap,
   Loader2,
   MessageSquare,
   RefreshCw,
@@ -38,6 +39,7 @@ interface DocumentsPageProps {
   workspaceId: string
   role: WorkspaceRole | null
   onAskDocument: (document: DocumentItem) => void
+  onQuizDocument: (document: DocumentItem) => void
 }
 
 interface UploadItem {
@@ -52,7 +54,7 @@ interface UploadItem {
 const MAX_SIZE = 10 * 1024 * 1024
 const POLL_MS = 3000
 
-export default function DocumentsPage({ workspaceId, role, onAskDocument }: DocumentsPageProps) {
+export default function DocumentsPage({ workspaceId, role, onAskDocument, onQuizDocument }: DocumentsPageProps) {
   const [documents, setDocuments] = useState<DocumentItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -379,6 +381,16 @@ export default function DocumentsPage({ workspaceId, role, onAskDocument }: Docu
                     className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-white/10 px-3 py-2 text-xs text-gray-200 transition hover:bg-white/[0.06] disabled:opacity-30"
                   >
                     <Sparkles size={14} /> Summary
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Quiz"
+                    title="Quiz me on this document"
+                    disabled={!ready}
+                    onClick={() => onQuizDocument(document)}
+                    className="rounded-lg border border-white/10 p-2 text-gray-400 transition hover:border-fuchsia-400/30 hover:bg-fuchsia-500/10 hover:text-fuchsia-200 disabled:opacity-30"
+                  >
+                    <GraduationCap size={14} />
                   </button>
                   <button
                     type="button"

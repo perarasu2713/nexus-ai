@@ -3,6 +3,7 @@ import {
   Activity,
   BrainCircuit,
   Files,
+  GraduationCap,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -18,7 +19,7 @@ import WorkspaceSwitcher from '../workspaces/WorkspaceSwitcher'
 import type { AuthUser } from '../../services/authService'
 import type { WorkspaceRole, WorkspaceSummary } from '../../services/workspaceService'
 
-export type Page = 'dashboard' | 'chat' | 'documents' | 'activity'
+export type Page = 'dashboard' | 'chat' | 'documents' | 'quiz' | 'activity'
 
 interface SidebarProps {
   user: AuthUser
@@ -38,10 +39,11 @@ interface SidebarProps {
   onLogout: () => void
 }
 
-const NAV: { page: Page; label: string; icon: typeof LayoutDashboard }[] = [
+const NAV: { page: Page; label: string; icon: typeof LayoutDashboard; badge?: string }[] = [
   { page: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { page: 'chat', label: 'AI Chat', icon: MessageSquare },
   { page: 'documents', label: 'Documents', icon: Files },
+  { page: 'quiz', label: 'Quiz Lab', icon: GraduationCap, badge: 'NEW' },
   { page: 'activity', label: 'Activity', icon: Activity },
 ]
 
@@ -93,7 +95,8 @@ export default function Sidebar({
     label: string,
     Icon: typeof LayoutDashboard,
     onClick: () => void,
-    active = false
+    active = false,
+    badge?: string
   ) => (
     <button
       key={key}
@@ -113,6 +116,11 @@ export default function Sidebar({
         className={active ? 'text-violet-300' : 'text-gray-500 transition group-hover:text-gray-300'}
       />
       {label}
+      {badge && (
+        <span className="ml-auto rounded-md bg-gradient-to-r from-fuchsia-500 to-violet-500 px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider text-white shadow-[0_0_12px_rgb(217_70_239/0.5)]">
+          {badge}
+        </span>
+      )}
     </button>
   )
 
@@ -167,7 +175,7 @@ export default function Sidebar({
               Workspace
             </p>
             {NAV.map((item) =>
-              navButton(item.page, item.label, item.icon, () => onNavigate(item.page), page === item.page)
+              navButton(item.page, item.label, item.icon, () => onNavigate(item.page), page === item.page, item.badge)
             )}
           </div>
 

@@ -28,6 +28,7 @@ import ActivityPage from './pages/ActivityPage'
 import ChatPage, { type DocumentFilter } from './pages/ChatPage'
 import DashboardPage from './pages/DashboardPage'
 import DocumentsPage from './pages/DocumentsPage'
+import QuizPage from './pages/QuizPage'
 
 // Keys used by the previous sessionStorage-based login. Removed on start.
 const LEGACY_STORAGE_KEYS = ['nexus_user', 'nexus_token', 'nexus_workspace_id']
@@ -36,6 +37,7 @@ const PAGE_TITLES: Record<Page, string> = {
   dashboard: 'Dashboard',
   chat: 'AI Chat',
   documents: 'Documents',
+  quiz: 'Quiz Lab',
   activity: 'Activity',
 }
 
@@ -50,6 +52,7 @@ function App() {
   const [page, setPage] = useState<Page>('dashboard')
   const [navOpen, setNavOpen] = useState(false)
   const [documentFilter, setDocumentFilter] = useState<DocumentFilter | null>(null)
+  const [quizDocumentId, setQuizDocumentId] = useState<string | null>(null)
 
   const [inviteOpen, setInviteOpen] = useState(false)
   const [membersOpen, setMembersOpen] = useState(false)
@@ -130,6 +133,7 @@ function App() {
       setWorkspaceRole(workspace.role)
       setWorkspaceName(workspace.name)
       setDocumentFilter(null)
+      setQuizDocumentId(null)
       setNavOpen(false)
 
       if (user) rememberWorkspace(user.id, workspace.id)
@@ -155,6 +159,11 @@ function App() {
   const askAboutDocument = (document: DocumentItem) => {
     setDocumentFilter({ id: document.document_id, filename: document.filename })
     setPage('chat')
+  }
+
+  const quizDocument = (document: DocumentItem) => {
+    setQuizDocumentId(document.document_id)
+    setPage('quiz')
   }
 
   const goHome = () => {
@@ -259,6 +268,15 @@ function App() {
                 workspaceId={workspaceId}
                 role={workspaceRole}
                 onAskDocument={askAboutDocument}
+                onQuizDocument={quizDocument}
+              />
+            )}
+            {page === 'quiz' && (
+              <QuizPage
+                key={workspaceId}
+                workspaceId={workspaceId}
+                initialDocumentId={quizDocumentId}
+                onGoToDocuments={() => navigate('documents')}
               />
             )}
             {page === 'activity' && <ActivityPage />}
