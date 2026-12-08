@@ -14,6 +14,7 @@ import {
   MonitorSmartphone,
   UserPlus,
   Users,
+  Settings,
 } from 'lucide-react'
 
 import { checkBackendHealth } from './services/api'
@@ -35,6 +36,7 @@ import WorkspaceSwitcher, {
 } from './components/workspaces/WorkspaceSwitcher'
 import InviteDialog from './components/invitations/InviteDialog'
 import MembersDialog from './components/workspaces/MembersDialog'
+import WorkspaceSettingsDialog from './components/workspaces/WorkspaceSettingsDialog'
 import type {
   WorkspaceRole,
   WorkspaceSummary,
@@ -50,6 +52,7 @@ function App() {
   const [workspaceName, setWorkspaceName] = useState('')
   const [inviteOpen, setInviteOpen] = useState(false)
   const [membersOpen, setMembersOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [restoringSession, setRestoringSession] = useState(true)
 
   const [status, setStatus] = useState('Checking...')
@@ -67,6 +70,7 @@ function App() {
     setWorkspaceName('')
     setInviteOpen(false)
     setMembersOpen(false)
+    setSettingsOpen(false)
     setSelectedDocumentId(null)
     setChangePasswordOpen(false)
     setSessionsOpen(false)
@@ -210,6 +214,17 @@ function App() {
               <Users size={16} />
               Members
             </button>
+
+            {(workspaceRole === 'owner' || workspaceRole === 'admin') && (
+              <button
+                onClick={() => setSettingsOpen(true)}
+                aria-label="Workspace settings"
+                className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-2 text-sm transition hover:bg-white/10"
+              >
+                <Settings size={16} />
+                Settings
+              </button>
+            )}
 
             {(workspaceRole === 'owner' || workspaceRole === 'admin') && (
               <button
@@ -419,6 +434,21 @@ function App() {
             window.location.assign('/')
           }}
         />
+
+        {(workspaceRole === 'owner' || workspaceRole === 'admin') && (
+          <WorkspaceSettingsDialog
+            open={settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+            workspaceId={workspaceId}
+            myRole={workspaceRole}
+            onChanged={() => window.location.reload()}
+            onDeleted={() => {
+              // Forget the deleted workspace and reload into the default one.
+              if (user) rememberWorkspace(user.id, '')
+              window.location.assign('/')
+            }}
+          />
+        )}
 
         {(workspaceRole === 'owner' || workspaceRole === 'admin') && (
           <InviteDialog
