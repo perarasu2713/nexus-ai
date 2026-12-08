@@ -1,33 +1,43 @@
 """
-Workspace management: list, create, view and update workspaces.
+Workspace management: list, create, view, update, transfer ownership,
+delete (soft) and restore workspaces.
 
 Access is always decided by membership (app.core.workspace_access),
 never by workspaces.owner_id.
 """
 
 import logging
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import func, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.security import get_current_user
-from app.core.workspace_access import require_workspace_member
+from app.core.workspace_access import get_membership, require_workspace_member
 from app.database import SessionLocal
 from app.models.user import User
 from app.models.workspace import Workspace
+from app.models.workspace_invitation import WorkspaceInvitation
 from app.models.workspace_member import WorkspaceMember
-from app.schemas.workspace import WorkspaceCreate, WorkspaceUpdate
+from app.schemas.workspace import (
+    DeleteWorkspaceRequest,
+    TransferOwnershipRequest,
+    WorkspaceCreate,
+    WorkspaceUpdate,
+)
 from app.services.audit_service import create_audit_log
+from app.services.auth_service import verify_password
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/workspaces")
 
 MAX_OWNED_WORKSPACES = 20
+RESTORE_WINDOW_DAYS = 30
 
 
 def get_db():
@@ -36,6 +46,35 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def _client_ip(http_request: Request) -> str | None:
+    return http_request.client.host if http_request.client else None
+
+
+def _owned_active_count(db: Session, user_id: UUID) -> int:
+    """Workspaces the user owns that are not deleted."""
+    return (
+        db.query(func.count(WorkspaceMember.id))
+        .join(Workspace, Workspace.id == WorkspaceMember.workspace_id)
+        .filter(
+            WorkspaceMember.user_id == user_id,
+            WorkspaceMember.role == "owner",
+            Workspace.deleted_at.is_(None),
+        )
+        .scalar()
+        or 0
+    )
+
+
+def _require_password(db: Session, user_id: UUID, password: str) -> User:
+    """Re-check the password before a destructive or ownership action."""
+    user = db.get(User, user_id)
+
+    if user is None or not verify_password(password, user.password_hash):
+        raise HTTPException(status_code=400, detail="Password is incorrect.")
+
+    return user
 
 
 def _member_count(db: Session, workspace_id: UUID) -> int:
@@ -82,7 +121,10 @@ def list_my_workspaces(
         db.query(Workspace, WorkspaceMember.role, member_counts.c.member_count)
         .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
         .join(member_counts, member_counts.c.workspace_id == Workspace.id)
-        .filter(WorkspaceMember.user_id == current_user.id)
+        .filter(
+            WorkspaceMember.user_id == current_user.id,
+            Workspace.deleted_at.is_(None),
+        )
         .order_by(Workspace.created_at.asc())
         .all()
     )
@@ -107,15 +149,7 @@ def create_workspace(
     """Create a workspace. The creator becomes its owner."""
     user_id = current_user.id
 
-    owned = (
-        db.query(func.count(WorkspaceMember.id))
-        .filter(
-            WorkspaceMember.user_id == user_id,
-            WorkspaceMember.role == "owner",
-        )
-        .scalar()
-        or 0
-    )
+    owned = _owned_active_count(db, user_id)
 
     if owned >= MAX_OWNED_WORKSPACES:
         raise HTTPException(
@@ -164,6 +198,45 @@ def create_workspace(
         "success": True,
         "message": "Workspace created.",
         "data": {"workspace": _workspace_payload(workspace, "owner", 1)},
+    }
+
+
+@router.get("/deleted")
+def list_deleted_workspaces(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Workspaces this user owns that were deleted and can still be restored."""
+    cutoff = datetime.now(timezone.utc) - timedelta(days=RESTORE_WINDOW_DAYS)
+
+    rows = (
+        db.query(Workspace)
+        .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
+        .filter(
+            WorkspaceMember.user_id == current_user.id,
+            WorkspaceMember.role == "owner",
+            Workspace.deleted_at.is_not(None),
+            Workspace.deleted_at > cutoff,
+        )
+        .order_by(Workspace.deleted_at.desc())
+        .all()
+    )
+
+    return {
+        "success": True,
+        "data": {
+            "workspaces": [
+                {
+                    "id": str(w.id),
+                    "name": w.name,
+                    "deleted_at": w.deleted_at.isoformat(),
+                    "restore_until": (
+                        w.deleted_at + timedelta(days=RESTORE_WINDOW_DAYS)
+                    ).isoformat(),
+                }
+                for w in rows
+            ]
+        },
     }
 
 
@@ -263,3 +336,235 @@ def update_workspace(
             )
         },
     }
+
+
+@router.post("/{workspace_id}/transfer-ownership")
+def transfer_ownership(
+    workspace_id: UUID,
+    request: TransferOwnershipRequest,
+    http_request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Make another member the owner. Owner only, password required.
+    The previous owner stays in the workspace as an admin.
+    """
+    user_id = current_user.id
+    require_workspace_member(db, workspace_id, user_id, minimum_role="owner")
+
+    if request.new_owner_id == user_id:
+        raise HTTPException(status_code=400, detail="You are already the owner.")
+
+    _require_password(db, user_id, request.password)
+
+    new_owner = get_membership(db, workspace_id, request.new_owner_id)
+
+    if new_owner is None:
+        raise HTTPException(
+            status_code=404,
+            detail="The new owner must already be a member of this workspace.",
+        )
+
+    previous_role = new_owner.role
+
+    try:
+        # Lock both memberships so two transfers cannot interleave.
+        memberships = (
+            db.query(WorkspaceMember)
+            .filter(
+                WorkspaceMember.workspace_id == workspace_id,
+                WorkspaceMember.user_id.in_([user_id, request.new_owner_id]),
+            )
+            .with_for_update()
+            .all()
+        )
+        by_user = {m.user_id: m for m in memberships}
+
+        # Demote first: the database allows only one owner at a time.
+        by_user[user_id].role = "admin"
+        db.flush()
+
+        by_user[request.new_owner_id].role = "owner"
+
+        workspace = db.get(Workspace, workspace_id)
+        workspace.owner_id = request.new_owner_id
+
+        create_audit_log(
+            db=db,
+            user_id=user_id,
+            action="workspace.ownership_transferred",
+            resource_type="workspace",
+            resource_id=workspace_id,
+            details={
+                "workspace_id": str(workspace_id),
+                "new_owner_id": str(request.new_owner_id),
+                "new_owner_previous_role": previous_role,
+                "previous_owner_new_role": "admin",
+                "ip_address": _client_ip(http_request),
+            },
+        )
+
+        db.commit()
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Ownership transfer failed.")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not transfer ownership. Please try again.",
+        )
+
+    return {
+        "success": True,
+        "message": "Ownership transferred. You are now an admin of this workspace.",
+    }
+
+
+@router.post("/{workspace_id}/delete")
+def delete_workspace(
+    workspace_id: UUID,
+    request: DeleteWorkspaceRequest,
+    http_request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Soft-delete a workspace (owner only, name + password confirmation).
+
+    The workspace disappears for every member at once. Documents and
+    files are kept, and the owner can restore it for 30 days.
+    """
+    user_id = current_user.id
+    require_workspace_member(db, workspace_id, user_id, minimum_role="owner")
+
+    workspace = db.get(Workspace, workspace_id)
+
+    if request.confirm_name.strip() != workspace.name:
+        raise HTTPException(
+            status_code=400,
+            detail="The workspace name you typed does not match.",
+        )
+
+    _require_password(db, user_id, request.password)
+
+    if _owned_active_count(db, user_id) <= 1:
+        raise HTTPException(
+            status_code=400,
+            detail="You cannot delete your only workspace. Create another one first.",
+        )
+
+    now = datetime.now(timezone.utc)
+    workspace_name = workspace.name
+
+    try:
+        workspace.deleted_at = now
+        workspace.deleted_by_id = user_id
+
+        # Pending invitations to a deleted workspace must stop working.
+        db.execute(
+            update(WorkspaceInvitation)
+            .where(
+                WorkspaceInvitation.workspace_id == workspace_id,
+                WorkspaceInvitation.accepted_at.is_(None),
+                WorkspaceInvitation.revoked_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+
+        create_audit_log(
+            db=db,
+            user_id=user_id,
+            action="workspace.deleted",
+            resource_type="workspace",
+            resource_id=workspace_id,
+            details={
+                "workspace_id": str(workspace_id),
+                "restore_until": (now + timedelta(days=RESTORE_WINDOW_DAYS)).isoformat(),
+                "ip_address": _client_ip(http_request),
+            },
+        )
+
+        db.commit()
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Workspace deletion failed.")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not delete the workspace. Please try again.",
+        )
+
+    return {
+        "success": True,
+        "message": (
+            f"{workspace_name} was deleted. You can restore it for "
+            f"{RESTORE_WINDOW_DAYS} days."
+        ),
+    }
+
+
+@router.post("/{workspace_id}/restore")
+def restore_workspace(
+    workspace_id: UUID,
+    http_request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Restore a deleted workspace (its owner, within 30 days)."""
+    user_id = current_user.id
+    cutoff = datetime.now(timezone.utc) - timedelta(days=RESTORE_WINDOW_DAYS)
+
+    # get_membership() hides deleted workspaces, so check ownership directly.
+    workspace = (
+        db.query(Workspace)
+        .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
+        .filter(
+            Workspace.id == workspace_id,
+            WorkspaceMember.user_id == user_id,
+            WorkspaceMember.role == "owner",
+            Workspace.deleted_at.is_not(None),
+            Workspace.deleted_at > cutoff,
+        )
+        .with_for_update(of=Workspace)
+        .first()
+    )
+
+    if workspace is None:
+        raise HTTPException(status_code=404, detail="Deleted workspace not found.")
+
+    if _owned_active_count(db, user_id) >= MAX_OWNED_WORKSPACES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"You can own at most {MAX_OWNED_WORKSPACES} workspaces.",
+        )
+
+    workspace_name = workspace.name
+
+    try:
+        workspace.deleted_at = None
+        workspace.deleted_by_id = None
+
+        create_audit_log(
+            db=db,
+            user_id=user_id,
+            action="workspace.restored",
+            resource_type="workspace",
+            resource_id=workspace_id,
+            details={
+                "workspace_id": str(workspace_id),
+                "ip_address": _client_ip(http_request),
+            },
+        )
+
+        db.commit()
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Workspace restore failed.")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not restore the workspace. Please try again.",
+        )
+
+    return {"success": True, "message": f"{workspace_name} has been restored."}

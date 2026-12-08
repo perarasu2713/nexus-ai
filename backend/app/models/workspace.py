@@ -1,4 +1,3 @@
-
 import uuid
 
 from sqlalchemy import Column, String, DateTime, ForeignKey, func
@@ -38,4 +37,18 @@ class Workspace(Base):
         server_default=func.now(),
         onupdate=func.now(),
         nullable=False,
+    )
+
+    # Soft delete: set when the owner deletes the workspace. Hidden from
+    # everyone immediately; restorable for 30 days.
+    deleted_at = Column(DateTime(timezone=True), nullable=True, index=True)
+
+    deleted_by_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "users.id",
+            ondelete="SET NULL",
+            name="fk_workspaces_deleted_by_id_users",
+        ),
+        nullable=True,
     )

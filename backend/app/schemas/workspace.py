@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
@@ -54,3 +56,14 @@ class WorkspaceUpdate(BaseModel):
         if not self.model_fields_set:
             raise ValueError("Send at least one field to update.")
         return self
+
+
+class TransferOwnershipRequest(BaseModel):
+    new_owner_id: UUID
+    password: str = Field(min_length=1, max_length=128)
+
+
+class DeleteWorkspaceRequest(BaseModel):
+    # Must match the workspace name exactly, as a deliberate confirmation.
+    confirm_name: str = Field(min_length=1, max_length=150)
+    password: str = Field(min_length=1, max_length=128)

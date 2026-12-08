@@ -197,7 +197,10 @@ def _get_or_create_workspace(db: Session, user: User) -> Workspace:
     """Return the user's oldest owned workspace, creating one if needed."""
     workspace = (
         db.query(Workspace)
-        .filter(Workspace.owner_id == user.id)
+        .filter(
+            Workspace.owner_id == user.id,
+            Workspace.deleted_at.is_(None),
+        )
         .order_by(Workspace.created_at.asc())
         .first()
     )

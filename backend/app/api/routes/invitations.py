@@ -290,6 +290,10 @@ def preview_invitation(
         raise HTTPException(status_code=400, detail=INVALID_INVITATION_MESSAGE)
 
     workspace = db.get(Workspace, invitation.workspace_id)
+
+    if workspace is None or workspace.deleted_at is not None:
+        raise HTTPException(status_code=400, detail=INVALID_INVITATION_MESSAGE)
+
     inviter = db.get(User, invitation.invited_by_id) if invitation.invited_by_id else None
 
     return {
@@ -333,7 +337,7 @@ def accept_invitation(
     workspace_id = invitation.workspace_id
     workspace = db.get(Workspace, workspace_id)
 
-    if workspace is None:
+    if workspace is None or workspace.deleted_at is not None:
         raise HTTPException(status_code=400, detail=INVALID_INVITATION_MESSAGE)
 
     existing = get_membership(db, workspace_id, user_id)

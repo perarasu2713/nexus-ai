@@ -35,13 +35,15 @@ def get_membership(
     workspace_id: UUID,
     user_id: UUID,
 ) -> WorkspaceMember | None:
-    """The user's membership in an existing workspace, or None."""
+    """The user's membership in an existing, non-deleted workspace, or None."""
     return (
         db.query(WorkspaceMember)
         .join(Workspace, Workspace.id == WorkspaceMember.workspace_id)
         .filter(
             WorkspaceMember.workspace_id == workspace_id,
             WorkspaceMember.user_id == user_id,
+            # A deleted workspace behaves as if it does not exist.
+            Workspace.deleted_at.is_(None),
         )
         .first()
     )
@@ -85,7 +87,10 @@ def get_default_workspace_id(db: Session, user_id: UUID) -> UUID | None:
     membership = (
         db.query(WorkspaceMember)
         .join(Workspace, Workspace.id == WorkspaceMember.workspace_id)
-        .filter(WorkspaceMember.user_id == user_id)
+        .filter(
+            WorkspaceMember.user_id == user_id,
+            Workspace.deleted_at.is_(None),
+        )
         .order_by(owner_first, WorkspaceMember.created_at.asc())
         .first()
     )
