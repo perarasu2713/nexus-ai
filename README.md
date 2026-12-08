@@ -25,6 +25,9 @@ NEXUS AI answers using **only your documents**, cites the **exact file and page*
 
 ### AI core
 - **Retrieval-Augmented Generation (RAG):** answers grounded only in the workspace's documents
+- **⚡ Deep RAG mode:** advanced retrieval pipeline with LLM **multi-query expansion**, **Reciprocal Rank Fusion** across hybrid searches, and **cross-encoder re-ranking** (`ms-marco-MiniLM-L-6-v2`)
+- **🛡️ Grounding verification:** every answer sentence is checked against its sources with embeddings, giving a **confidence score**, and weakly supported sentences are flagged as possible hallucinations
+- **🩻 RAG X-Ray:** a live, animated view of the pipeline under each answer (expand → retrieve → re-rank → generate → verify) with real timings, rewritten queries, per-passage semantic/keyword/re-rank scores, tokens per second and per-sentence grounding. It is saved with every answer
 - **Hybrid search:** semantic vector search (pgvector, 384-dim MiniLM embeddings) combined with PostgreSQL full-text keyword ranking
 - **Real citations:** every answer cites its sources as `[1]`, `[2]`, with file name, page number and the matching passage
 - **🔍 Source Lens:** click any citation to open the original PDF page beside the chat, with the exact cited passage highlighted. It renders privately in the browser with pdf.js, includes zoom and page navigation, and works as a Preview for every document
@@ -63,6 +66,10 @@ NEXUS AI answers using **only your documents**, cites the **exact file and page*
 |---|---|
 | ![Summary](docs/screenshots/summary.png) | ![Dashboard](docs/screenshots/dashboard.png) |
 
+**RAG X-Ray + Deep RAG:** watch the advanced retrieval pipeline run live, with a hallucination check on every answer.
+
+![RAG X-Ray](docs/screenshots/rag-xray.png)
+
 **Quiz Lab:** the AI writes a quiz from your document, checks your answers, and links every question to its source.
 
 ![Quiz Lab](docs/screenshots/quiz-lab.png)
@@ -94,6 +101,13 @@ flowchart LR
     RET --> DB
     AUTH --> DB
 ```
+
+**Deep RAG pipeline** (when ⚡ Deep RAG is on)
+1. **Expand:** the local LLM rewrites the question into 2 extra search queries (JSON mode).
+2. **Retrieve:** hybrid vector + keyword search runs for every query; results are merged with Reciprocal Rank Fusion, `score = Σ 1/(60 + rank)`.
+3. **Re-rank:** a cross-encoder reads question + passage together and keeps the best passages.
+4. **Generate:** the answer streams from the local LLM with numbered citations.
+5. **Verify:** each answer sentence is embedded and compared with the sources to compute a grounding confidence.
 
 **How a question is answered**
 1. The question is embedded and matched against the workspace's chunks (vector + keyword hybrid score).

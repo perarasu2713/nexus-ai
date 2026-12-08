@@ -23,3 +23,6 @@ class StreamMessageRequest(BaseModel):
 
     # Replace the last answer with a new one for the same question.
     regenerate: bool = False
+
+    # Deep RAG: query expansion + rank fusion + cross-encoder re-ranking.
+    deep: bool = False

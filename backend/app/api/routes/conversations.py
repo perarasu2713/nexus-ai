@@ -11,6 +11,7 @@ Conversations: saved, per-user chat history inside a workspace.
 
 import json
 import logging
+from time import perf_counter
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -33,7 +34,15 @@ from app.schemas.conversation import (
 )
 from app.services.audit_service import create_audit_log
 from app.services.llm_service import stream_answer
-from app.services.rag_service import NO_RESULTS_ANSWER, retrieve_context
+from app.services.advanced_rag import (
+    RERANK_MODEL,
+    expand_queries,
+    fused_retrieve,
+    rerank,
+    verify_grounding,
+)
+from app.services.rag_service import NO_RESULTS_ANSWER, build_context
+from app.services.retrieval_service import search_document_chunks
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +86,7 @@ def _serialize_message(message: Message) -> dict:
         "role": message.role,
         "content": message.content,
         "citations": message.citations or [],
+        "trace": message.trace,
         "created_at": _iso(message.created_at),
     }
 
@@ -254,6 +264,23 @@ def delete_conversation(
 
 # ---------- streaming answers ----------
 
+def _stage(trace: dict, key: str, label: str, status: str, started: float | None = None, detail: dict | None = None) -> str:
+    """Record a pipeline stage in the trace and return it as an SSE event."""
+
+    entry = next((s for s in trace["stages"] if s["key"] == key), None)
+
+    if entry is None:
+        entry = {"key": key, "label": label, "detail": {}}
+        trace["stages"].append(entry)
+
+    entry["status"] = status
+    entry["ms"] = round((perf_counter() - started) * 1000) if started is not None else None
+    if detail is not None:
+        entry["detail"] = detail
+
+    return _sse({"type": "stage", **entry})
+
+
 @router.post("/conversations/{conversation_id}/messages/stream")
 def stream_message(
     conversation_id: UUID,
@@ -265,10 +292,10 @@ def stream_message(
     Ask a question in a conversation and stream the answer (SSE).
 
     Events, one JSON object per `data:` line:
+      {"type": "stage", "key": ..., "status": "running|done|skipped", ...}   (RAG X-Ray)
       {"type": "meta",  "sources": [...]}
-      {"type": "token", "content": "..."}               (many)
-      {"type": "done",  "conversation": {...},
-                        "user_message": {...}, "assistant_message": {...}}
+      {"type": "token", "content": "..."}                                    (many)
+      {"type": "done",  "conversation": {...}, "user_message": {...}, "assistant_message": {...}}
       {"type": "error", "detail": "..."}
     """
 
@@ -331,40 +358,107 @@ def stream_message(
     ]
 
     # Short follow-ups ("and the deadline?") search better with the previous question.
-    retrieval_query = question
     previous_questions = [m["content"] for m in history if m["role"] == "user"]
+    previous_question = previous_questions[-1] if previous_questions else None
+    retrieval_query = question
 
-    if previous_questions and len(question.split()) < FOLLOW_UP_WORDS:
-        retrieval_query = f"{previous_questions[-1]} {question}"
+    if previous_question and len(question.split()) < FOLLOW_UP_WORDS:
+        retrieval_query = f"{previous_question} {question}"
 
-    try:
-        retrieved = retrieve_context(
-            db=db,
-            question=question,
-            workspace_id=workspace_id,
-            document_id=document_id,
-            top_k=payload.top_k,
-            retrieval_query=retrieval_query,
-        )
-    except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error))
-
-    sources = retrieved["sources"]
-    context = retrieved["context"]
     asked_at = datetime.now(timezone.utc)
+    deep = payload.deep
+    top_k = payload.top_k
+    workspace_key = str(workspace_id)
 
     def generate():
+        pipeline_start = perf_counter()
+        trace: dict = {"mode": "deep" if deep else "standard", "stages": []}
+
+        # ----- retrieval (own session: the request session may be closed while streaming)
+        retrieval_db = SessionLocal()
+
+        try:
+            if deep:
+                t = perf_counter()
+                yield _stage(trace, "expand", "Query expansion", "running")
+                extra = expand_queries(retrieval_query, previous_question)
+                queries = [retrieval_query, *extra]
+                yield _stage(trace, "expand", "Query expansion", "done" if extra else "skipped", t, {"queries": extra})
+
+                t = perf_counter()
+                yield _stage(trace, "retrieve", "Hybrid search + rank fusion", "running")
+                candidates, hits = fused_retrieve(retrieval_db, queries, workspace_key, document_id)
+                yield _stage(trace, "retrieve", "Hybrid search + rank fusion", "done", t, {
+                    "queries": len(queries), "hits": hits, "candidates": len(candidates),
+                })
+
+                t = perf_counter()
+                yield _stage(trace, "rerank", "Cross-encoder re-ranking", "running")
+                chunks, reranked = rerank(question, candidates, top_k)
+                yield _stage(trace, "rerank", "Cross-encoder re-ranking", "done" if reranked else "skipped", t, {
+                    "model": RERANK_MODEL.split("/")[-1], "from": len(candidates), "kept": len(chunks),
+                })
+
+            else:
+                t = perf_counter()
+                yield _stage(trace, "retrieve", "Hybrid search", "running")
+                chunks = search_document_chunks(
+                    db=retrieval_db,
+                    query=retrieval_query,
+                    workspace_id=workspace_key,
+                    document_id=document_id,
+                    top_k=top_k,
+                )
+                yield _stage(trace, "retrieve", "Hybrid search", "done", t, {
+                    "queries": 1, "hits": len(chunks), "candidates": len(chunks),
+                })
+
+            built = build_context(retrieval_db, chunks, workspace_id)
+
+        except Exception as error:
+            logger.exception("Retrieval failed.")
+            _record_stream_failure(user_id, conversation_id, workspace_id, error)
+            message = str(error) if isinstance(error, ValueError) else "Searching your documents failed."
+            yield _sse({"type": "error", "detail": message})
+            return
+
+        finally:
+            retrieval_db.close()
+
+        sources = built["sources"]
+        context = built["context"]
+
+        trace["chunks"] = [
+            {
+                "index": i,
+                "filename": src["filename"],
+                "page": src["page_number"],
+                "vector": round(float(c.get("similarity_score") or 0), 4),
+                "keyword": round(float(c.get("keyword_score") or 0), 4),
+                "rerank": c.get("rerank_score"),
+                "queries": c.get("matched_queries"),
+            }
+            for i, (src, c) in enumerate(zip(sources, chunks), start=1)
+        ]
+
         yield _sse({"type": "meta", "sources": sources})
 
+        # ----- generation
         if not sources:
             answer = NO_RESULTS_ANSWER
+            yield _stage(trace, "generate", "Answer generation", "skipped", None, {"reason": "no relevant passages"})
             yield _sse({"type": "token", "content": answer})
 
         else:
             parts: list[str] = []
+            t = perf_counter()
+            first_token_ms = None
+            yield _stage(trace, "generate", "Answer generation", "running", None, {"model": "qwen2.5:3b"})
 
             try:
                 for token in stream_answer(question, context, history):
+                    if first_token_ms is None:
+                        first_token_ms = round((perf_counter() - t) * 1000)
                     parts.append(token)
                     yield _sse({"type": "token", "content": token})
 
@@ -380,10 +474,38 @@ def stream_message(
                 yield _sse({"type": "error", "detail": detail})
                 return
 
+            elapsed = perf_counter() - t
             answer = "".join(parts).strip() or "The model returned an empty answer."
+            yield _stage(trace, "generate", "Answer generation", "done", t, {
+                "model": "qwen2.5:3b",
+                "tokens": len(parts),
+                "first_token_ms": first_token_ms,
+                "tokens_per_sec": round(len(parts) / elapsed, 1) if elapsed > 0 else None,
+            })
 
-        # Save the question and answer together, in a fresh session:
-        # the request's session may already be closed while streaming.
+        # ----- grounding verification
+        if sources:
+            t = perf_counter()
+            yield _stage(trace, "verify", "Grounding check", "running")
+            try:
+                grounding = verify_grounding(answer, chunks)
+            except Exception:
+                logger.exception("Grounding verification failed.")
+                grounding = None
+
+            if grounding:
+                trace["grounding"] = grounding
+                yield _stage(trace, "verify", "Grounding check", "done", t, {
+                    "confidence": grounding["confidence"],
+                    "sentences": len(grounding["sentences"]),
+                    "weak": grounding["weak"],
+                })
+            else:
+                yield _stage(trace, "verify", "Grounding check", "skipped", t, {})
+
+        trace["total_ms"] = round((perf_counter() - pipeline_start) * 1000)
+
+        # ----- save question + answer (+ trace) together
         save_db = SessionLocal()
 
         try:
@@ -413,6 +535,7 @@ def stream_message(
                 role="assistant",
                 content=answer,
                 citations=sources,
+                trace=trace,
                 created_at=answered_at,
             )
 
@@ -430,11 +553,13 @@ def stream_message(
                 resource_type="conversation",
                 resource_id=conversation_id,
                 details={
-                    "workspace_id": str(workspace_id),
+                    "workspace_id": workspace_key,
                     "document_id": str(document_id) if document_id else None,
                     "retrieved_chunks": len(sources),
-                    "top_k": payload.top_k,
+                    "top_k": top_k,
                     "regenerated": payload.regenerate,
+                    "mode": trace["mode"],
+                    "confidence": trace.get("grounding", {}).get("confidence"),
                 },
             )
 

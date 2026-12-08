@@ -56,6 +56,15 @@ def retrieve_context(
         top_k=top_k,
     )
 
+    return build_context(db, chunks, workspace_id)
+
+
+def build_context(db: Session, chunks: list, workspace_id) -> dict:
+    """
+    Number the chunks [1], [2], ... for the LLM and build citation data.
+    Used by both the standard and the Deep RAG pipelines.
+    """
+
     if not chunks:
         return {"context": "", "sources": [], "retrieved_chunks": 0}
 

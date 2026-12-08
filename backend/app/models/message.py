@@ -1,4 +1,3 @@
-
 import uuid
 
 from sqlalchemy import (
@@ -42,8 +41,12 @@ class Message(Base):
 
     citations = Column(JSONB, nullable=True)
 
+    # RAG X-Ray: retrieval/generation/grounding trace for assistant answers.
+    trace = Column(JSONB, nullable=True)
+
     created_at = Column(
         DateTime(timezone=True),
         server_default=func.now(),
         nullable=False,
     )
+

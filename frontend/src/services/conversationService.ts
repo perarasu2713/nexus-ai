@@ -25,11 +25,52 @@ export interface ConversationSummary {
   updated_at: string | null
 }
 
+// ---------- RAG X-Ray ----------
+
+export type StageKey = 'expand' | 'retrieve' | 'rerank' | 'generate' | 'verify'
+export type StageStatus = 'running' | 'done' | 'skipped'
+
+export interface TraceStage {
+  key: StageKey
+  label: string
+  status: StageStatus
+  ms: number | null
+  detail: Record<string, unknown>
+}
+
+export interface GroundedSentence {
+  text: string
+  support: number
+  source: number
+  level: 'strong' | 'partial' | 'weak'
+}
+
+export interface RagTrace {
+  mode: 'deep' | 'standard'
+  stages: TraceStage[]
+  chunks?: {
+    index: number
+    filename: string
+    page: number | null
+    vector: number
+    keyword: number
+    rerank: number | null
+    queries: number | null
+  }[]
+  grounding?: {
+    confidence: number
+    sentences: GroundedSentence[]
+    weak: number
+  }
+  total_ms?: number
+}
+
 export interface ConversationMessage {
   id: string
   role: 'user' | 'assistant'
   content: string
   citations: Citation[]
+  trace?: RagTrace | null
   created_at: string | null
 }
 
@@ -81,6 +122,8 @@ export interface StreamRequest {
   document_id?: string
   top_k?: number
   regenerate?: boolean
+  /** Deep RAG: query expansion + rank fusion + re-ranking. */
+  deep?: boolean
 }
 
 export interface StreamDone {
@@ -94,6 +137,7 @@ export interface StreamHandlers {
   onToken: (token: string) => void
   onDone: (result: StreamDone) => void
   onError: (detail: string) => void
+  onStage?: (stage: TraceStage) => void
 }
 
 type StreamEvent =
@@ -101,6 +145,7 @@ type StreamEvent =
   | { type: 'token'; content: string }
   | ({ type: 'done' } & StreamDone)
   | { type: 'error'; detail: string }
+  | ({ type: 'stage' } & TraceStage)
 
 /**
  * Ask a question and read the answer as it is generated (Server-Sent Events).
@@ -185,6 +230,10 @@ export async function streamMessage(
       else if (event.type === 'token') handlers.onToken(event.content)
       else if (event.type === 'done') handlers.onDone(event)
       else if (event.type === 'error') handlers.onError(event.detail)
+      else if (event.type === 'stage') {
+        const { type: _type, ...stage } = event
+        handlers.onStage?.(stage)
+      }
     }
   }
 }

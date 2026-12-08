@@ -17,9 +17,11 @@ import {
   Square,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react'
 
 import MarkdownContent from '../components/ui/MarkdownContent'
+import RagXRay from '../components/chat/RagXRay'
 import Modal from '../components/ui/Modal'
 import SourceLens, { type LensTarget } from '../components/viewer/SourceLens'
 import {
@@ -32,7 +34,9 @@ import {
   type Citation,
   type ConversationMessage,
   type ConversationSummary,
+  type RagTrace,
   type StreamRequest,
+  type TraceStage,
 } from '../services/conversationService'
 import { getErrorMessage } from '../utils/apiError'
 import { timeAgo } from '../utils/format'
@@ -57,6 +61,24 @@ type ViewMessage = ConversationMessage & {
 const TEMP_USER = 'temp-user'
 const TEMP_ASSISTANT = 'temp-assistant'
 const MAX_QUESTION = 2000
+const DEEP_KEY = 'nexus_deep_rag'
+
+function readDeepPreference(): boolean {
+  try {
+    return window.localStorage.getItem(DEEP_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function applyStage(trace: RagTrace | null | undefined, stage: TraceStage, mode: RagTrace['mode']): RagTrace {
+  const base: RagTrace = trace ?? { mode, stages: [] }
+  const exists = base.stages.some((s) => s.key === stage.key)
+  return {
+    ...base,
+    stages: exists ? base.stages.map((s) => (s.key === stage.key ? stage : s)) : [...base.stages, stage],
+  }
+}
 
 const SUGGESTIONS = [
   { title: 'Summarize', prompt: 'Give me a short summary of the key points in my documents.' },
@@ -81,6 +103,17 @@ export default function ChatPage({ workspaceId, documentFilter, onClearDocumentF
   const [deleteTarget, setDeleteTarget] = useState<ConversationSummary | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [lensTarget, setLensTarget] = useState<LensTarget | null>(null)
+  const [deep, setDeep] = useState(readDeepPreference)
+
+  const toggleDeep = () =>
+    setDeep((value) => {
+      try {
+        window.localStorage.setItem(DEEP_KEY, value ? '0' : '1')
+      } catch {
+        // Remembering the choice is optional.
+      }
+      return !value
+    })
 
   const abortRef = useRef<AbortController | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -145,7 +178,15 @@ export default function ChatPage({ workspaceId, documentFilter, onClearDocumentF
       setMessages([
         ...base,
         { id: TEMP_USER, role: 'user', content: question, citations: [], created_at: now },
-        { id: TEMP_ASSISTANT, role: 'assistant', content: '', citations: [], created_at: now, pending: true },
+        {
+          id: TEMP_ASSISTANT,
+          role: 'assistant',
+          content: '',
+          citations: [],
+          created_at: now,
+          pending: true,
+          trace: { mode: body.deep ? 'deep' : 'standard', stages: [] },
+        },
       ])
 
       const controller = new AbortController()
@@ -167,6 +208,8 @@ export default function ChatPage({ workspaceId, documentFilter, onClearDocumentF
               upsertConversation(result.conversation)
             },
             onError: (detail) => updatePending(() => ({ pending: false, error: detail })),
+            onStage: (stage) =>
+              updatePending((m) => ({ trace: applyStage(m.trace, stage, body.deep ? 'deep' : 'standard') })),
           },
           controller.signal
         )
@@ -210,7 +253,7 @@ export default function ChatPage({ workspaceId, documentFilter, onClearDocumentF
     const base = messages.filter((m) => m.id !== TEMP_USER && m.id !== TEMP_ASSISTANT)
     await runStream(
       conversationId,
-      { question, document_id: documentFilter?.id, top_k: 4 },
+      { question, document_id: documentFilter?.id, top_k: 4, deep },
       base,
       question
     )
@@ -224,7 +267,7 @@ export default function ChatPage({ workspaceId, documentFilter, onClearDocumentF
 
     await runStream(
       activeId,
-      { regenerate: true, document_id: documentFilter?.id, top_k: 4 },
+      { regenerate: true, document_id: documentFilter?.id, top_k: 4, deep },
       messages.slice(0, -2),
       previous.content
     )
@@ -427,7 +470,7 @@ export default function ChatPage({ workspaceId, documentFilter, onClearDocumentF
               {activeConversation?.title ?? 'New chat'}
             </h1>
             <p className="font-mono text-[11px] text-gray-500">
-              {documentFilter ? `Searching 1 document` : 'Searching all workspace documents'} · qwen2.5 local
+              {documentFilter ? `Searching 1 document` : 'Searching all workspace documents'} · {deep ? 'Deep RAG' : 'Standard RAG'} · qwen2.5 local
             </p>
           </div>
           {activeId && (
@@ -499,7 +542,9 @@ export default function ChatPage({ workspaceId, documentFilter, onClearDocumentF
                       </div>
 
                       <div className="min-w-0 flex-1">
-                        {message.pending && !message.content ? (
+                        {message.trace && <RagXRay trace={message.trace} live={!!message.pending} />}
+
+                        {message.pending && !message.content && message.trace ? null : message.pending && !message.content ? (
                           <p className="shimmer-text py-1 text-sm font-medium">
                             {message.citations.length > 0
                               ? `Reading ${message.citations.length} relevant passages…`
@@ -609,6 +654,35 @@ export default function ChatPage({ workspaceId, documentFilter, onClearDocumentF
         {/* Composer */}
         <div className="border-t border-white/[0.06] bg-black/10 px-5 pb-5 pt-4">
           <div className="mx-auto w-full max-w-3xl">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={toggleDeep}
+                disabled={streaming}
+                aria-pressed={deep}
+                title="Deep RAG: query expansion, rank fusion and cross-encoder re-ranking. Slower, but finds better passages."
+                className={`group flex items-center gap-2 rounded-full border py-1 pl-1 pr-3 text-xs font-medium transition disabled:opacity-50 ${
+                  deep
+                    ? 'border-fuchsia-400/40 bg-gradient-to-r from-fuchsia-500/20 to-violet-500/20 text-fuchsia-100 shadow-[0_0_18px_-4px_rgb(217_70_239/0.6)]'
+                    : 'border-white/10 bg-white/[0.03] text-gray-400 hover:text-gray-200'
+                }`}
+              >
+                <span
+                  className={`relative flex h-5 w-9 items-center rounded-full transition ${deep ? 'bg-gradient-to-r from-fuchsia-500 to-violet-500' : 'bg-white/10'}`}
+                >
+                  <span
+                    className={`absolute flex h-4 w-4 items-center justify-center rounded-full bg-white shadow transition-all ${deep ? 'left-[18px]' : 'left-0.5'}`}
+                  >
+                    <Zap size={9} className={deep ? 'text-fuchsia-600' : 'text-gray-400'} />
+                  </span>
+                </span>
+                Deep RAG
+                <span className="hidden text-[10px] font-normal opacity-70 sm:inline">
+                  {deep ? 'multi-query + re-ranking' : 'off'}
+                </span>
+              </button>
+            </div>
+
             {documentFilter && (
               <div className="mb-2 inline-flex max-w-full items-center gap-2 rounded-full border border-violet-400/25 bg-violet-500/10 py-1 pl-3 pr-1.5 text-xs text-violet-200">
                 <FileText size={13} />
