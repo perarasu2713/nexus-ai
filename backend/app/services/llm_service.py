@@ -165,3 +165,53 @@ def stream_answer(
 
     except TimeoutError as error:
         raise RuntimeError("Ollama request timed out.") from error
+
+
+SUMMARY_SYSTEM_PROMPT = (
+    "You are NEXUS AI, an enterprise document analyst. "
+    "Summarize only the document text you are given. "
+    "Never invent facts. Reply in clean Markdown with exactly these sections:\n"
+    "### Overview\n2-3 sentences on what the document is and its purpose.\n"
+    "### Key points\n5-8 short bullet points.\n"
+    "### Important details\nBullets with names, dates, numbers or "
+    "requirements found in the text. Omit this section if there are none."
+)
+
+
+def generate_summary(document_text: str) -> str:
+    """One-shot Markdown summary of document text, using the local LLM."""
+
+    if not document_text or not document_text.strip():
+        raise ValueError("Document text cannot be empty.")
+
+    payload = {
+        "model": LLM_MODEL,
+        "messages": [
+            {"role": "system", "content": SUMMARY_SYSTEM_PROMPT},
+            {"role": "user", "content": f"DOCUMENT TEXT:\n{document_text}"},
+        ],
+        "stream": False,
+        "options": {"temperature": 0.2, "num_ctx": CONTEXT_WINDOW},
+    }
+
+    try:
+        with urlopen(_build_request(payload), timeout=240) as response:
+            result = json.loads(response.read().decode("utf-8"))
+
+        summary = result.get("message", {}).get("content", "").strip()
+
+        if not summary:
+            raise RuntimeError("The LLM returned an empty summary.")
+
+        return summary
+
+    except HTTPError as error:
+        raise RuntimeError(f"Ollama API error: HTTP {error.code}") from error
+
+    except URLError as error:
+        raise RuntimeError(
+            "Cannot connect to Ollama. Make sure Ollama is running."
+        ) from error
+
+    except TimeoutError as error:
+        raise RuntimeError("Ollama request timed out.") from error

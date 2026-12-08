@@ -4,12 +4,15 @@ from uuid import UUID, uuid4
 
 from fastapi import (
     APIRouter,
+    BackgroundTasks,
     Depends,
     File,
     Form,
     HTTPException,
     UploadFile,
 )
+from fastapi.responses import FileResponse
+from sqlalchemy import func
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -23,6 +26,7 @@ from app.services.document_processor import process_document
 from app.services.text_chunker import chunk_text
 from app.services.embedding_storage_service import store_document_chunks
 from app.services.audit_service import create_audit_log
+from app.services.llm_service import generate_summary
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +37,14 @@ MAX_FILE_SIZE = 10 * 1024 * 1024
 
 ALLOWED_EXTENSIONS = {".pdf", ".docx"}
 
+MEDIA_TYPES = {
+    "pdf": "application/pdf",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
+
+# How much document text the summary model reads (fits its context window).
+SUMMARY_TEXT_LIMIT = 9000
+
 
 def get_db():
     db = SessionLocal()
@@ -40,6 +52,52 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def _serialize_document(document: Document, chunk_count: int = 0) -> dict:
+    return {
+        "document_id": str(document.id),
+        "filename": document.filename,
+        "file_type": document.file_type,
+        "file_size": document.file_size,
+        "status": document.status,
+        "workspace_id": str(document.workspace_id),
+        "uploaded_by": str(document.uploaded_by) if document.uploaded_by else None,
+        "chunk_count": chunk_count,
+        "created_at": document.created_at.isoformat() if document.created_at else None,
+        "updated_at": document.updated_at.isoformat() if document.updated_at else None,
+    }
+
+
+def _get_workspace_document(
+    db: Session,
+    document_id: UUID,
+    user_id: UUID,
+    minimum_role: str,
+) -> Document:
+    """The document, if the user has at least minimum_role in its workspace."""
+
+    document = db.get(Document, document_id)
+
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
+    # 404 for outsiders, 403 if the role is too low.
+    require_workspace_member(db, document.workspace_id, user_id, minimum_role=minimum_role)
+
+    return document
+
+
+def _stored_file(document: Document) -> Path | None:
+    """The document's file, only if it is inside the uploads folder."""
+
+    path = Path(document.storage_path).resolve()
+
+    if UPLOAD_DIR.resolve() not in path.parents:
+        logger.warning("Document %s has a storage path outside uploads.", document.id)
+        return None
+
+    return path if path.is_file() else None
 
 
 def _mark_processing_failed(
@@ -97,13 +155,100 @@ def _mark_processing_failed(
         )
 
 
-@router.post("/documents/upload")
+def process_document_task(
+    document_id: UUID,
+    user_id: UUID,
+    workspace_id: UUID,
+    file_path: str,
+    filename: str,
+    file_type: str,
+    file_size: int,
+) -> None:
+    """
+    Runs after the upload response is sent: extract text, chunk,
+    embed and store. Uses its own database session.
+    """
+
+    db = SessionLocal()
+
+    try:
+        processed = process_document(file_path)
+
+        chunks = chunk_text(
+            processed["pages"],
+            chunk_size=1000,
+            overlap=200
+        )
+
+        if not chunks:
+            raise ValueError("No readable text found in the document.")
+
+        document = db.get(Document, document_id)
+
+        if document is None:
+            # Deleted while processing: nothing to do.
+            return
+
+        stored_chunks = store_document_chunks(
+            db=db,
+            document_id=document_id,
+            chunks=chunks
+        )
+
+        document = db.get(Document, document_id)
+        document.status = "completed"
+
+        create_audit_log(
+            db=db,
+            user_id=user_id,
+            action="document.processed",
+            resource_type="document",
+            resource_id=document_id,
+            details={
+                "filename": filename,
+                "total_chunks": stored_chunks,
+                "workspace_id": str(workspace_id),
+            },
+        )
+
+        db.commit()
+
+        logger.info("Document %s processed: %s chunks.", document_id, stored_chunks)
+
+    except Exception as error:
+        db.rollback()
+        logger.exception("Document processing failed for %s.", document_id)
+
+        _mark_processing_failed(
+            db=db,
+            document_id=document_id,
+            user_id=user_id,
+            workspace_id=workspace_id,
+            filename=filename,
+            file_type=file_type,
+            file_size=file_size,
+            error=error,
+        )
+
+    finally:
+        db.close()
+
+
+@router.post("/documents/upload", status_code=202)
 def upload_document(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     workspace_id: UUID = Form(...),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    """
+    Save the file and return immediately with status "processing".
+    Text extraction and embedding run in the background;
+    poll GET /documents to see the status change to
+    "completed" or "failed".
+    """
+
     original_name = Path(file.filename or "").name
     extension = Path(original_name).suffix.lower()
 
@@ -130,8 +275,7 @@ def upload_document(
     stored_name = f"{uuid4()}{extension}"
     file_path = UPLOAD_DIR / stored_name
     file_size = 0
-    document = None
-    document_id = None
+    file_type = extension.lstrip(".")
 
     try:
         with file_path.open("wb") as destination:
@@ -159,7 +303,7 @@ def upload_document(
 
         document = Document(
             filename=original_name,
-            file_type=extension.lstrip("."),
+            file_type=file_type,
             file_size=file_size,
             storage_path=str(file_path),
             status="processing",
@@ -168,31 +312,8 @@ def upload_document(
         )
 
         db.add(document)
-        db.commit()
-        db.refresh(document)
+        db.flush()
 
-        document_id = document.id
-
-        processed = process_document(str(file_path))
-
-        chunks = chunk_text(
-            processed["pages"],
-            chunk_size=1000,
-            overlap=200
-        )
-
-        if not chunks:
-            raise ValueError("No readable text found in the document.")
-
-        stored_chunks = store_document_chunks(
-            db=db,
-            document_id=document.id,
-            chunks=chunks
-        )
-
-        document.status = "completed"
-
-        # Record successful document upload in the audit log.
         create_audit_log(
             db=db,
             user_id=user_id,
@@ -200,35 +321,18 @@ def upload_document(
             resource_type="document",
             resource_id=document.id,
             details={
-                "filename": document.filename,
-                "file_type": document.file_type,
-                "file_size": document.file_size,
-                "total_chunks": stored_chunks,
+                "filename": original_name,
+                "file_type": file_type,
+                "file_size": file_size,
                 "workspace_id": str(workspace_id),
             }
         )
 
-        # Save document status and audit entry together.
         db.commit()
         db.refresh(document)
 
-        return {
-            "success": True,
-            "message": "Document uploaded and processed successfully.",
-            "data": {
-                "document_id": str(document.id),
-                "filename": document.filename,
-                "file_type": document.file_type,
-                "file_size": document.file_size,
-                "total_chunks": stored_chunks,
-                "status": document.status,
-            }
-        }
-
     except HTTPException:
-        if document is not None:
-            db.delete(document)
-            db.commit()
+        db.rollback()
 
         if file_path.exists():
             file_path.unlink()
@@ -237,33 +341,35 @@ def upload_document(
 
     except Exception as error:
         db.rollback()
-
-        # The document row was already committed as "processing".
-        # Without this, it would stay "processing" forever.
-        if document_id is not None:
-            _mark_processing_failed(
-                db=db,
-                document_id=document_id,
-                user_id=user_id,
-                workspace_id=workspace_id,
-                filename=original_name,
-                file_type=extension.lstrip("."),
-                file_size=file_size,
-                error=error,
-            )
-
-        logger.exception("Document processing failed.")
+        logger.exception("Document upload failed.")
 
         if file_path.exists():
             file_path.unlink()
 
         raise HTTPException(
             status_code=500,
-            detail="Document processing failed."
+            detail="Document upload failed."
         ) from error
 
     finally:
         file.file.close()
+
+    background_tasks.add_task(
+        process_document_task,
+        document_id=document.id,
+        user_id=user_id,
+        workspace_id=workspace_id,
+        file_path=str(file_path),
+        filename=original_name,
+        file_type=file_type,
+        file_size=file_size,
+    )
+
+    return {
+        "success": True,
+        "message": "Document uploaded. Processing has started.",
+        "data": _serialize_document(document),
+    }
 
 
 @router.get("/documents")
@@ -282,19 +388,161 @@ def list_documents(
         .all()
     )
 
+    chunk_counts = dict(
+        db.query(DocumentChunk.document_id, func.count(DocumentChunk.id))
+        .join(Document, Document.id == DocumentChunk.document_id)
+        .filter(Document.workspace_id == workspace_id)
+        .group_by(DocumentChunk.document_id)
+        .all()
+    )
+
     return {
         "success": True,
         "total_documents": len(documents),
         "data": [
-            {
-                "document_id": str(document.id),
-                "filename": document.filename,
-                "file_type": document.file_type,
-                "file_size": document.file_size,
-                "status": document.status,
-                "workspace_id": str(document.workspace_id),
-                "uploaded_by": str(document.uploaded_by),
-            }
+            _serialize_document(document, chunk_counts.get(document.id, 0))
             for document in documents
         ]
+    }
+
+
+@router.get("/documents/{document_id}/download")
+def download_document(
+    document_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    document = _get_workspace_document(db, document_id, current_user.id, "viewer")
+
+    path = _stored_file(document)
+
+    if path is None:
+        raise HTTPException(status_code=404, detail="The file is no longer available.")
+
+    return FileResponse(
+        path,
+        media_type=MEDIA_TYPES.get(document.file_type, "application/octet-stream"),
+        filename=document.filename,
+    )
+
+
+@router.delete("/documents/{document_id}")
+def delete_document(
+    document_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    user_id = current_user.id
+
+    # Removing knowledge: editors and above.
+    document = _get_workspace_document(db, document_id, user_id, "editor")
+
+    if document.status == "processing":
+        raise HTTPException(
+            status_code=409,
+            detail="This document is still processing. Try again in a moment."
+        )
+
+    path = _stored_file(document)
+    filename = document.filename
+    workspace_id = document.workspace_id
+
+    try:
+        deleted_chunks = (
+            db.query(DocumentChunk)
+            .filter(DocumentChunk.document_id == document.id)
+            .delete(synchronize_session=False)
+        )
+
+        db.delete(document)
+
+        create_audit_log(
+            db=db,
+            user_id=user_id,
+            action="document.deleted",
+            resource_type="document",
+            resource_id=document_id,
+            details={
+                "filename": filename,
+                "chunks_deleted": deleted_chunks,
+                "workspace_id": str(workspace_id),
+            },
+        )
+
+        db.commit()
+
+    except SQLAlchemyError:
+        db.rollback()
+        logger.exception("Failed to delete document %s.", document_id)
+        raise HTTPException(status_code=500, detail="Could not delete the document.")
+
+    # Remove the file only after the database change is saved.
+    if path is not None:
+        try:
+            path.unlink()
+        except OSError:
+            logger.warning("Could not remove the file for document %s.", document_id)
+
+    return {"success": True, "message": "Document deleted."}
+
+
+@router.post("/documents/{document_id}/summary")
+def summarize_document(
+    document_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """One-click AI summary of a processed document (overview + key points)."""
+
+    user_id = current_user.id
+    document = _get_workspace_document(db, document_id, user_id, "viewer")
+
+    if document.status != "completed":
+        raise HTTPException(status_code=400, detail="This document is not ready yet.")
+
+    chunks = (
+        db.query(DocumentChunk.content)
+        .filter(DocumentChunk.document_id == document.id)
+        .order_by(DocumentChunk.chunk_index.asc())
+        .all()
+    )
+
+    if not chunks:
+        raise HTTPException(status_code=400, detail="This document has no readable text.")
+
+    contents = [row.content for row in chunks]
+    total_length = sum(len(text) for text in contents)
+    partial = total_length > SUMMARY_TEXT_LIMIT
+
+    if partial:
+        # Spread the sample across the whole document, not just its start.
+        per_chunk = max(1, SUMMARY_TEXT_LIMIT // 1000)
+        step = len(contents) / per_chunk
+        contents = [contents[int(i * step)] for i in range(per_chunk)]
+
+    document_text = "\n\n".join(contents)[:SUMMARY_TEXT_LIMIT]
+
+    try:
+        summary = generate_summary(document_text)
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error))
+
+    create_audit_log(
+        db=db,
+        user_id=user_id,
+        action="document.summarized",
+        resource_type="document",
+        resource_id=document.id,
+        details={"workspace_id": str(document.workspace_id), "partial": partial},
+    )
+    db.commit()
+
+    return {
+        "success": True,
+        "data": {
+            "document_id": str(document.id),
+            "filename": document.filename,
+            "summary": summary,
+            "partial": partial,
+        },
     }
