@@ -1,4 +1,8 @@
-from fastapi import FastAPI
+import os
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
 
@@ -120,8 +124,46 @@ app.add_middleware(
 
 
 
-@app.get("/")
+# ---------- Live mode: one address for the website and the API ----------
+# With NEXUS_SERVE_FRONTEND=true the backend also serves the built React app
+# (frontend/dist), so a single public link (e.g. Tailscale Funnel) works with
+# no CORS or cookie issues. Off by default: development is unchanged.
+SERVE_FRONTEND = os.getenv("NEXUS_SERVE_FRONTEND", "").strip().lower() in {"1", "true", "yes"}
+FRONTEND_DIST = Path(
+    os.getenv("NEXUS_FRONTEND_DIST")
+    or Path(__file__).resolve().parents[2] / "frontend" / "dist"
+).resolve()
+FRONTEND_INDEX = FRONTEND_DIST / "index.html"
+
+if SERVE_FRONTEND and not FRONTEND_INDEX.is_file():
+    raise RuntimeError(
+        f"NEXUS_SERVE_FRONTEND is on but {FRONTEND_INDEX} was not found. "
+        "Build the frontend first (npx vite build --mode live)."
+    )
+
+
+def _frontend_file(path: str) -> FileResponse:
+    """A file from frontend/dist, or index.html for app routes (/invite, /verify-email...)."""
+
+    candidate = (FRONTEND_DIST / path).resolve()
+    if path and candidate.is_file() and candidate.is_relative_to(FRONTEND_DIST):
+        # Vite file names contain a content hash: safe to cache for a long time.
+        cache = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
+        return FileResponse(candidate, headers={"Cache-Control": cache})
+
+    # App pages (/invite, /verify-email...) have no dot. Anything that looks like a
+    # file or hidden path (/.env, /backup.sql, /.git/config) and does not exist is a
+    # 404, so scanners never get an "OK" for files that are not there.
+    last = path.rstrip("/").rsplit("/", 1)[-1]
+    if any(part.startswith(".") for part in path.split("/")) or "." in last:
+        raise HTTPException(status_code=404, detail="Not found")
+    return FileResponse(FRONTEND_INDEX, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/", include_in_schema=False)
 def root():
+    if SERVE_FRONTEND:
+        return _frontend_file("")
     return {
         "application": "NEXUS AI",
         "message": "Enterprise AI Platform is running!",
@@ -137,3 +179,11 @@ def health_check():
         "application": "NEXUS AI"
     }
 
+
+# Must stay the LAST route: everything that is not an API route is the React app.
+if SERVE_FRONTEND:
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def frontend(full_path: str):
+        if full_path == "api" or full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not found")
+        return _frontend_file(full_path)
