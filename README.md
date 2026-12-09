@@ -25,6 +25,7 @@ NEXUS AI answers using **only your documents**, cites the **exact file and page*
 
 ### AI core
 - **Retrieval-Augmented Generation (RAG):** answers grounded only in the workspace's documents
+- **🤖 Research Agent (agentic RAG):** give it a goal and it works **autonomously**: it **plans** 3–5 research questions, **researches** each one (hybrid search + cross-encoder re-ranking), **reflects** on its findings and launches its own follow-up investigation when it finds a gap, then **streams a structured, fully cited report** and **verifies** it with a grounding check. Every step is shown live on an agent timeline, and the report can be downloaded as Markdown
 - **🌌 Knowledge Galaxy:** an interactive **3D map of your knowledge**. Every passage becomes a star placed by its meaning (384-D embeddings → 3-D with **PCA**). Topics form glowing nebulae found with **k-means** and named with **TF-IDF**. *Probe* the galaxy with a question to watch semantic search happen: your query appears as a star and light beams connect it to its nearest passages
 - **⚡ Deep RAG mode:** advanced retrieval pipeline with LLM **multi-query expansion**, **Reciprocal Rank Fusion** across hybrid searches, and **cross-encoder re-ranking** (`ms-marco-MiniLM-L-6-v2`)
 - **🛡️ Grounding verification:** every answer sentence is checked against its sources with embeddings, giving a **confidence score**, and weakly supported sentences are flagged as possible hallucinations
@@ -67,6 +68,10 @@ NEXUS AI answers using **only your documents**, cites the **exact file and page*
 |---|---|
 | ![Summary](docs/screenshots/summary.png) | ![Dashboard](docs/screenshots/dashboard.png) |
 
+**Research Agent:** give it a goal and watch it plan, research, reflect, write and verify a cited report on its own.
+
+![Research Agent](docs/screenshots/research-agent.png)
+
 **Knowledge Galaxy:** every passage is a star, positioned by meaning. Ask a question and watch it find its nearest passages.
 
 ![Knowledge Galaxy](docs/screenshots/galaxy.png)
@@ -106,6 +111,13 @@ flowchart LR
     RET --> DB
     AUTH --> DB
 ```
+
+**Research Agent loop**
+1. **Plan:** the LLM splits the goal into focused research questions (JSON mode).
+2. **Research:** each question is searched (hybrid + RRF) and re-ranked; the LLM writes short findings citing one global source registry.
+3. **Reflect:** the LLM reviews all findings; if an important gap remains, it adds **one follow-up question by itself** and researches it.
+4. **Write:** a structured report (summary, key findings, conclusion, gaps) streams with consistent [n] citations.
+5. **Verify:** every report sentence is checked against the sources (grounding confidence).
 
 **Deep RAG pipeline** (when ⚡ Deep RAG is on)
 1. **Expand:** the local LLM rewrites the question into 2 extra search queries (JSON mode).
@@ -191,6 +203,7 @@ Open http://localhost:5173 and create an account.
 | `POST` | `/api/v1/conversations` | Start a conversation |
 | `POST` | `/api/v1/conversations/{id}/messages/stream` | Ask a question (SSE streaming answer) |
 | `GET` | `/api/v1/stats?workspace_id=` | Dashboard numbers |
+| `POST` | `/api/v1/agent/research` | Run the Research Agent (SSE: plan → research → reflect → write → verify) |
 | `GET` | `/api/v1/galaxy?workspace_id=` | 3-D knowledge map: PCA coordinates, topic clusters |
 | `POST` | `/api/v1/galaxy/probe` | Place a question in the galaxy with its nearest passages |
 | `GET` | `/api/v1/audit-logs` | Your activity log |

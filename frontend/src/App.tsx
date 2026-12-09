@@ -29,6 +29,7 @@ import ChatPage, { type DocumentFilter } from './pages/ChatPage'
 import DashboardPage from './pages/DashboardPage'
 import DocumentsPage from './pages/DocumentsPage'
 import QuizPage from './pages/QuizPage'
+import ResearchPage from './pages/ResearchPage'
 
 // three.js is large: load the Galaxy only when it is opened.
 const GalaxyPage = lazy(() => import('./pages/GalaxyPage'))
@@ -39,6 +40,7 @@ const LEGACY_STORAGE_KEYS = ['nexus_user', 'nexus_token', 'nexus_workspace_id']
 const PAGE_TITLES: Record<Page, string> = {
   dashboard: 'Dashboard',
   chat: 'AI Chat',
+  agent: 'Research Agent',
   documents: 'Documents',
   quiz: 'Quiz Lab',
   galaxy: 'Knowledge Galaxy',
@@ -300,6 +302,9 @@ function App() {
                 initialDocumentId={quizDocumentId}
                 onGoToDocuments={() => navigate('documents')}
               />
+            )}
+            {page === 'agent' && (
+              <ResearchPage key={workspaceId} workspaceId={workspaceId} workspaceName={workspaceName} />
             )}
             {page === 'activity' && <ActivityPage />}
           </div>

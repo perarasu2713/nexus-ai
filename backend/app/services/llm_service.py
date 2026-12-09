@@ -1,4 +1,6 @@
 import json
+import os
+from pathlib import Path
 from typing import Iterator
 from urllib.request import Request, urlopen
 from urllib.error import URLError, HTTPError
@@ -6,30 +8,55 @@ from urllib.error import URLError, HTTPError
 
 OLLAMA_API_URL = "http://localhost:11434/api/chat"
 
-LLM_MODEL = "qwen2.5:3b"
+# ---------- model configuration ----------
+# Change the model in backend/ai_config.json (no secrets in that file), e.g.
+#   {"model": "qwen2.5:7b", "context_window": 8192}
+# An environment variable NEXUS_LLM_MODEL overrides the file.
 
-# Room for the system prompt, a few earlier messages and ~8 chunks.
-CONTEXT_WINDOW = 4096
+_CONFIG_FILE = Path(__file__).resolve().parents[2] / "ai_config.json"
+
+
+def _load_ai_config() -> dict:
+    try:
+        data = json.loads(_CONFIG_FILE.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+_AI_CONFIG = _load_ai_config()
+
+LLM_MODEL = os.getenv("NEXUS_LLM_MODEL") or str(_AI_CONFIG.get("model") or "qwen2.5:3b")
+
+# Large enough to read whole small documents plus the conversation.
+CONTEXT_WINDOW = int(os.getenv("NEXUS_CONTEXT_WINDOW") or _AI_CONFIG.get("context_window") or 8192)
 
 SYSTEM_PROMPT = (
-    "You are NEXUS AI, an enterprise document intelligence assistant. "
-    "Answer using only the numbered sources you are given. "
-    "Cite the sources you use with their numbers in square brackets, "
-    "like [1] or [2][3], at the end of the sentence or bullet they support. "
-    "Refer to sources only with their [n] numbers; never write "
-    "'[the document]', 'DOCUMENT CONTEXT' or 'sources provided'. "
-    "Some sources may be unrelated to the question (for example a different "
-    "document or person): ignore those completely and never mix their facts "
-    "into the answer. "
-    "If the sources do not contain the answer, say clearly that the "
-    "documents do not contain enough information. "
-    "Never invent facts, numbers or citations. "
-    "Format answers in clean Markdown: start with a one-sentence direct "
-    "answer, then use bullet lists (each bullet on its own new line, "
-    "starting with '- ') for several points, and tables when comparing "
-    "items. Put each citation inside the sentence or bullet it supports, "
-    "never on a line by itself. Do not add a 'Key terms' line or any "
-    "closing summary of keywords. Be concise."
+    "You are NEXUS AI, an expert document assistant, as careful and articulate as a senior "
+    "analyst. Answer the user's question using ONLY the numbered sources you are given.\n"
+    "Rules:\n"
+    "1. Read every source carefully, but answer ONLY what the question asks. If the question is "
+    "about one thing (for example one project, the skills, or the certifications), write only "
+    "about that thing. Never add sections about other topics in the sources (skills, education, "
+    "experience, certifications, other projects, contact details) unless the question asks for them.\n"
+    "2. Match the depth to the question: a simple question gets a short, direct answer; 'explain', "
+    "'in detail' or 'complete' gets a thorough answer about that same subject only. Within that "
+    "scope, include every relevant detail and never drop items from a list that was asked for.\n"
+    "3. Be exact: copy names, titles, tools, dates and figures exactly as written. Never guess, "
+    "generalize or add outside knowledge.\n"
+    "4. Classify correctly: for example, skills are not jobs, internships are experience, and "
+    "certifications are not projects.\n"
+    "5. Write naturally and confidently, like a knowledgeable human expert. Start with a direct "
+    "one or two sentence answer, then, only if useful, short bullet lists (each bullet on its own "
+    "line, starting with '- ') or a table when comparing.\n"
+    "6. Cite with [n] inside the sentence or bullet each fact comes from, never on a line by "
+    "itself, and never write '[the document]', 'DOCUMENT CONTEXT' or 'sources provided'.\n"
+    "7. Some sources may be about another document, subject or person: ignore them completely and "
+    "never mix their facts into the answer.\n"
+    "8. Never contradict yourself. If the sources truly do not contain the answer, say so in one "
+    "sentence and briefly mention what they do cover.\n"
+    "9. No filler: no 'Key terms' line, no keyword summary, no generic disclaimers, no closing "
+    "summary of unrelated information."
 )
 
 
@@ -53,7 +80,9 @@ def _build_messages(
         "role": "user",
         "content": (
             f"DOCUMENT CONTEXT:\n{context}\n\n"
-            f"QUESTION:\n{question}"
+            f"QUESTION:\n{question}\n\n"
+            "Answer only this question, at the depth it asks for. Leave out every part of the "
+            "sources that it does not ask about."
         ),
     })
 
@@ -243,7 +272,7 @@ def generate_json(
         ],
         "stream": False,
         "format": "json",
-        "options": {"temperature": temperature, "num_ctx": 6144},
+        "options": {"temperature": temperature, "num_ctx": CONTEXT_WINDOW},
     }
 
     try:
@@ -272,3 +301,74 @@ def generate_json(
         raise RuntimeError("The model returned an unexpected format.")
 
     return data
+
+
+# ---------- general-purpose helpers (used by the Research Agent) ----------
+
+def _completion_payload(system: str, user: str, stream: bool, max_tokens: int, temperature: float, num_ctx: int) -> dict:
+    return {
+        "model": LLM_MODEL,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        "stream": stream,
+        "options": {"temperature": temperature, "num_ctx": num_ctx, "num_predict": max_tokens},
+    }
+
+
+def complete(
+    system: str,
+    user: str,
+    max_tokens: int = 400,
+    temperature: float = 0.2,
+    num_ctx: int = CONTEXT_WINDOW,
+) -> str:
+    """One-shot completion with a custom system prompt and an output limit."""
+
+    payload = _completion_payload(system, user, False, max_tokens, temperature, num_ctx)
+
+    try:
+        with urlopen(_build_request(payload), timeout=300) as response:
+            result = json.loads(response.read().decode("utf-8"))
+    except HTTPError as error:
+        raise RuntimeError(f"Ollama API error: HTTP {error.code}") from error
+    except URLError as error:
+        raise RuntimeError("Cannot connect to Ollama. Make sure Ollama is running.") from error
+    except TimeoutError as error:
+        raise RuntimeError("Ollama request timed out.") from error
+
+    return result.get("message", {}).get("content", "").strip()
+
+
+def stream_complete(
+    system: str,
+    user: str,
+    max_tokens: int = 900,
+    temperature: float = 0.2,
+    num_ctx: int = CONTEXT_WINDOW,
+) -> Iterator[str]:
+    """Streaming completion with a custom system prompt and an output limit."""
+
+    payload = _completion_payload(system, user, True, max_tokens, temperature, num_ctx)
+
+    try:
+        with urlopen(_build_request(payload), timeout=300) as response:
+            for raw_line in response:
+                line = raw_line.decode("utf-8").strip()
+                if not line:
+                    continue
+                chunk = json.loads(line)
+                if chunk.get("error"):
+                    raise RuntimeError("Ollama returned an error.")
+                token = chunk.get("message", {}).get("content", "")
+                if token:
+                    yield token
+                if chunk.get("done"):
+                    break
+    except HTTPError as error:
+        raise RuntimeError(f"Ollama API error: HTTP {error.code}") from error
+    except URLError as error:
+        raise RuntimeError("Cannot connect to Ollama. Make sure Ollama is running.") from error
+    except TimeoutError as error:
+        raise RuntimeError("Ollama request timed out.") from error

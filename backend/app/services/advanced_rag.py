@@ -13,8 +13,13 @@ import logging
 import math
 import re
 import threading
+from collections import defaultdict
+from uuid import UUID
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
+
+from app.models.document_chunk import DocumentChunk
 
 from app.services.embedding_service import generate_embedding
 from app.services.llm_service import generate_json
@@ -28,6 +33,9 @@ PER_QUERY_TOP_K = 8
 MAX_CANDIDATES = 16
 # After re-ranking, drop passages scoring below this fraction of the best one.
 RELATIVE_CUTOFF = 0.15
+# Parent-document expansion: documents this small are read in full.
+SMALL_DOCUMENT_CHUNKS = 6
+MAX_CONTEXT_CHUNKS = 10
 
 _reranker = None
 _reranker_failed = False
@@ -226,3 +234,108 @@ def verify_grounding(answer: str, chunks: list[dict]) -> dict | None:
         "sentences": results,
         "weak": sum(1 for r in results if r["level"] == "weak"),
     }
+
+
+# ---------- 5. parent-document expansion ----------
+
+def merge_parents(chunks: list[dict], parent_chunks: dict[str, list[dict]], max_total: int) -> list[dict]:
+    """
+    Replace the retrieved pieces of each small document by the whole document,
+    in reading order. Documents keep the order in which retrieval ranked them;
+    retrieved scores are kept for the chunks that were actually retrieved.
+    """
+
+    retrieved = {c["chunk_id"]: c for c in chunks}
+    documents: list[str] = []
+    for chunk in chunks:
+        if chunk["document_id"] not in documents:
+            documents.append(chunk["document_id"])
+
+    merged: list[dict] = []
+    seen: set[str] = set()
+
+    for document_id in documents:
+        own = [c for c in chunks if c["document_id"] == document_id]
+        pieces = list(parent_chunks.get(document_id) or [])
+        # Retrieved chunks are always included, even if missing from the parent list.
+        pieces += [c for c in own if c["chunk_id"] not in {p["chunk_id"] for p in pieces}]
+        for piece in pieces:
+            if piece["chunk_id"] in seen:
+                continue
+            seen.add(piece["chunk_id"])
+            merged.append(retrieved.get(piece["chunk_id"], piece))
+
+    # Never drop a retrieved chunk to make room for an expanded one.
+    if len(merged) > max_total:
+        keep = set(retrieved)
+        extra_budget = max(max_total - len(keep), 0)
+        trimmed = []
+        for chunk in merged:
+            if chunk["chunk_id"] in keep:
+                trimmed.append(chunk)
+            elif extra_budget > 0:
+                trimmed.append(chunk)
+                extra_budget -= 1
+        merged = trimmed
+
+    return merged
+
+
+def expand_to_parents(
+    db: Session,
+    chunks: list[dict],
+    max_doc_chunks: int = SMALL_DOCUMENT_CHUNKS,
+    max_total: int = MAX_CONTEXT_CHUNKS,
+) -> list[dict]:
+    """
+    Small-to-big retrieval: if a retrieved passage belongs to a small document
+    (a resume, a certificate, a one-page memo), give the LLM the whole document
+    so nothing relevant is missed. The chunks already come from the
+    authorized workspace, so this never widens access.
+    """
+
+    if not chunks:
+        return chunks
+
+    document_ids = list({c["document_id"] for c in chunks})
+    uuids = [UUID(d) for d in document_ids]
+
+    counts = {
+        str(document_id): count
+        for document_id, count in db.query(DocumentChunk.document_id, func.count(DocumentChunk.id))
+        .filter(DocumentChunk.document_id.in_(uuids))
+        .group_by(DocumentChunk.document_id)
+        .all()
+    }
+
+    small = [d for d in document_ids if 0 < counts.get(d, 0) <= max_doc_chunks]
+    if not small:
+        return chunks
+
+    rows = (
+        db.query(
+            DocumentChunk.id,
+            DocumentChunk.document_id,
+            DocumentChunk.content,
+            DocumentChunk.chunk_index,
+            DocumentChunk.page_number,
+        )
+        .filter(DocumentChunk.document_id.in_([UUID(d) for d in small]))
+        .order_by(DocumentChunk.document_id, DocumentChunk.chunk_index)
+        .all()
+    )
+
+    parents: dict[str, list[dict]] = defaultdict(list)
+    for row in rows:
+        parents[str(row.document_id)].append({
+            "chunk_id": str(row.id),
+            "document_id": str(row.document_id),
+            "content": row.content,
+            "chunk_index": row.chunk_index,
+            "page_number": row.page_number,
+            "similarity_score": 0.0,
+            "keyword_score": 0.0,
+            "expanded": True,
+        })
+
+    return merge_parents(chunks, parents, max_total)

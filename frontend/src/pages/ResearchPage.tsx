@@ -1,0 +1,533 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  AlertCircle,
+  Bot,
+  Check,
+  CheckCircle2,
+  Clock,
+  Compass,
+  Copy,
+  Cpu,
+  Download,
+  FileText,
+  GitBranch,
+  Loader2,
+  Minus,
+  PenLine,
+  RotateCcw,
+  ScanSearch,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Telescope,
+} from 'lucide-react'
+
+import MarkdownContent from '../components/ui/MarkdownContent'
+import SourceLens, { type LensTarget } from '../components/viewer/SourceLens'
+import { confidenceTone } from '../components/chat/RagXRay'
+import {
+  runResearch,
+  type AgentDepth,
+  type AgentResult,
+  type AgentStep,
+  type AgentStepKind,
+} from '../services/agentService'
+import type { Citation } from '../services/conversationService'
+
+interface ResearchPageProps {
+  workspaceId: string
+  workspaceName: string
+}
+
+const EXAMPLES = [
+  "Analyze this candidate's technical profile and strongest projects",
+  'Summarize the key concepts and methods explained in my notes',
+  'What are the main risks, requirements and deadlines in these documents?',
+]
+
+const DEPTHS: { value: AgentDepth; label: string; hint: string }[] = [
+  { value: 'quick', label: 'Quick', hint: '3 questions · ~2 min' },
+  { value: 'thorough', label: 'Thorough', hint: '5 questions · ~4 min' },
+]
+
+const KIND_ICON: Record<AgentStepKind, typeof Search> = {
+  plan: Compass,
+  research: Search,
+  reflect: GitBranch,
+  write: PenLine,
+  verify: ShieldCheck,
+}
+
+function formatMs(ms: number | null | undefined): string {
+  if (ms == null) return ''
+  if (ms < 1000) return `${ms}ms`
+  const seconds = ms / 1000
+  return seconds < 60 ? `${seconds.toFixed(1)}s` : `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`
+}
+
+function lensFor(citation: Citation): LensTarget {
+  return {
+    documentId: citation.document_id,
+    filename: citation.filename,
+    chunkId: citation.chunk_id,
+    pageNumber: citation.page_number,
+    index: citation.index,
+    similarity: citation.similarity_score,
+  }
+}
+
+export default function ResearchPage({ workspaceId, workspaceName }: ResearchPageProps) {
+  const [goal, setGoal] = useState('')
+  const [depth, setDepth] = useState<AgentDepth>('quick')
+  const [running, setRunning] = useState(false)
+  const [steps, setSteps] = useState<AgentStep[]>([])
+  const [sources, setSources] = useState<Citation[]>([])
+  const [report, setReport] = useState('')
+  const [result, setResult] = useState<AgentResult | null>(null)
+  const [error, setError] = useState('')
+  const [stopped, setStopped] = useState(false)
+  const [startedAt, setStartedAt] = useState(0)
+  const [now, setNow] = useState(Date.now())
+  const [copied, setCopied] = useState(false)
+  const [lensTarget, setLensTarget] = useState<LensTarget | null>(null)
+
+  const abortRef = useRef<AbortController | null>(null)
+  const started = steps.length > 0 || running
+
+  useEffect(() => () => abortRef.current?.abort(), [])
+
+  useEffect(() => {
+    if (!running) return
+    const timer = window.setInterval(() => setNow(Date.now()), 500)
+    return () => window.clearInterval(timer)
+  }, [running])
+
+  const start = async () => {
+    const text = goal.trim()
+    if (text.length < 5 || running) return
+
+    setSteps([])
+    setSources([])
+    setReport('')
+    setResult(null)
+    setError('')
+    setStopped(false)
+    setCopied(false)
+    setStartedAt(Date.now())
+    setNow(Date.now())
+    setRunning(true)
+
+    const controller = new AbortController()
+    abortRef.current = controller
+
+    try {
+      await runResearch(
+        { workspace_id: workspaceId, goal: text, depth },
+        (event) => {
+          if (event.type === 'step') {
+            const { type: _type, ...step } = event
+            setSteps((list) =>
+              list.some((s) => s.id === step.id) ? list.map((s) => (s.id === step.id ? step : s)) : [...list, step]
+            )
+          } else if (event.type === 'sources') setSources(event.sources)
+          else if (event.type === 'token') setReport((r) => r + event.content)
+          else if (event.type === 'done') {
+            const { type: _type, ...done } = event
+            setResult(done)
+            setReport(done.report)
+            setSources(done.sources)
+          } else if (event.type === 'error') setError(event.detail)
+        },
+        controller.signal
+      )
+    } catch (err) {
+      if (controller.signal.aborted) setStopped(true)
+      else setError(err instanceof Error ? err.message : 'The research agent failed.')
+    } finally {
+      abortRef.current = null
+      setRunning(false)
+    }
+  }
+
+  const openCitation = (index: number) => {
+    const citation = sources.find((s) => s.index === index)
+    if (citation) setLensTarget(lensFor(citation))
+  }
+
+  const markdownExport = useMemo(() => {
+    if (!report) return ''
+    const list = sources
+      .map((s) => `${s.index}. ${s.filename}${s.page_number != null ? `, page ${s.page_number}` : ''}`)
+      .join('\n')
+    return `${report}\n\n---\n\n## Sources\n\n${list}\n\n_Generated by NEXUS Research Agent from the "${workspaceName}" workspace._\n`
+  }, [report, sources, workspaceName])
+
+  const download = () => {
+    const title = (report.match(/^#\s+(.+)$/m)?.[1] ?? 'research-report')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 60)
+    const url = URL.createObjectURL(new Blob([markdownExport], { type: 'text/markdown' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `${title || 'research-report'}.md`
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  const elapsed = result ? result.stats.total_ms : startedAt ? now - startedAt : 0
+  const writing = steps.find((s) => s.kind === 'write')
+  const confidence = result?.grounding?.confidence
+  const tone = confidence != null ? confidenceTone(confidence) : null
+  const researchCount = steps.filter((s) => s.kind === 'research').length
+  const doneCount = steps.filter((s) => s.status !== 'running').length
+
+  return (
+    <div className="mx-auto w-full max-w-7xl px-5 py-8 sm:px-8 lg:py-10">
+      {/* Hero + goal */}
+      <section className="animate-fade-up relative overflow-hidden rounded-3xl border border-white/[0.07] bg-gradient-to-br from-emerald-500/10 via-cyan-600/10 to-violet-600/10 p-6 sm:p-8">
+        <div className="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full bg-cyan-500/20 blur-[90px]" />
+        <div className="relative flex flex-wrap items-start gap-5">
+          <div className="relative">
+            <div className={`absolute inset-0 rounded-2xl bg-cyan-400/40 blur-xl ${running ? 'animate-pulse' : 'opacity-0'}`} />
+            <div className="relative flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-400 via-cyan-500 to-violet-600 shadow-xl shadow-cyan-900/40">
+              <Bot size={28} className="text-white" />
+            </div>
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-cyan-300">Research Agent · autonomous</p>
+            <h1 className="mt-1 text-3xl font-bold text-white">
+              Give it a goal. It <span className="text-gradient">plans, researches and reports</span>.
+            </h1>
+            <p className="mt-2 max-w-3xl text-sm text-gray-400">
+              The agent breaks your goal into research questions, searches your documents for each one, checks its own
+              work for gaps, then writes a fully cited report and verifies it.
+            </p>
+          </div>
+        </div>
+
+        <div className="relative mt-6">
+          <textarea
+            value={goal}
+            onChange={(e) => setGoal(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void start()
+            }}
+            disabled={running}
+            maxLength={600}
+            rows={2}
+            placeholder="What should the agent research? e.g. Compare the projects and skills described in my documents"
+            className="glass w-full resize-none rounded-2xl px-4 py-3.5 text-[15px] text-white outline-none transition placeholder:text-gray-500 focus:border-cyan-400/40 focus:shadow-[0_0_0_4px_rgb(34_211_238/0.08)] disabled:opacity-60"
+          />
+
+          {!started && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {EXAMPLES.map((example) => (
+                <button
+                  key={example}
+                  type="button"
+                  onClick={() => setGoal(example)}
+                  className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-gray-400 transition hover:border-cyan-400/30 hover:text-cyan-100"
+                >
+                  {example}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <div className="glass grid grid-cols-2 gap-1 rounded-xl p-1">
+              {DEPTHS.map((d) => (
+                <button
+                  key={d.value}
+                  type="button"
+                  disabled={running}
+                  onClick={() => setDepth(d.value)}
+                  className={`rounded-lg px-4 py-1.5 text-left transition disabled:opacity-60 ${
+                    depth === d.value ? 'bg-white/10 text-white ring-1 ring-white/15' : 'text-gray-400 hover:text-gray-200'
+                  }`}
+                >
+                  <span className="block text-sm font-semibold">{d.label}</span>
+                  <span className="block font-mono text-[10px] text-gray-500">{d.hint}</span>
+                </button>
+              ))}
+            </div>
+
+            {running ? (
+              <button
+                type="button"
+                onClick={() => abortRef.current?.abort()}
+                className="ml-auto flex items-center gap-2 rounded-xl border border-white/15 bg-white/10 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/15"
+              >
+                <Square size={14} fill="currentColor" /> Stop agent
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void start()}
+                disabled={goal.trim().length < 5}
+                className="group ml-auto flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-500 via-cyan-500 to-violet-600 px-6 py-3 text-sm font-semibold text-white shadow-xl shadow-cyan-900/40 transition hover:brightness-110 disabled:opacity-40"
+              >
+                {started ? <RotateCcw size={16} /> : <Sparkles size={16} />}
+                {started ? 'Run again' : 'Launch agent'}
+              </button>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {(error || stopped) && (
+        <div role="alert" className={`mt-5 flex items-start gap-2 rounded-xl border px-4 py-3 text-sm ${stopped ? 'border-amber-400/20 bg-amber-400/10 text-amber-200' : 'border-red-500/20 bg-red-500/10 text-red-300'}`}>
+          <AlertCircle size={16} className="mt-0.5 shrink-0" />
+          {stopped ? 'Agent stopped. Partial results are shown below.' : error}
+        </div>
+      )}
+
+      {started && (
+        <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,400px)_minmax(0,1fr)]">
+          {/* Agent timeline */}
+          <section className="glass h-fit rounded-3xl p-5 lg:sticky lg:top-6">
+            <div className="flex items-center justify-between">
+              <p className="flex items-center gap-2 text-sm font-semibold text-white">
+                <Cpu size={16} className="text-cyan-300" /> Agent activity
+              </p>
+              <span className="flex items-center gap-1.5 font-mono text-[11px] text-gray-400">
+                <Clock size={12} /> {formatMs(elapsed)}
+                {running && <span className="ml-1 h-2 w-2 animate-pulse rounded-full bg-cyan-400" />}
+              </span>
+            </div>
+
+            <ol className="relative mt-5 space-y-4 before:absolute before:bottom-2 before:left-[15px] before:top-2 before:w-px before:bg-gradient-to-b before:from-cyan-400/50 before:via-violet-400/30 before:to-transparent">
+              {steps.map((step) => {
+                const Icon = KIND_ICON[step.kind]
+                const isRunning = step.status === 'running'
+                const followUp = step.detail.follow_up === true
+
+                return (
+                  <li key={step.id} className="animate-fade-up relative flex gap-3">
+                    <span
+                      className={`relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border ${
+                        isRunning
+                          ? 'animate-pulse-glow border-cyan-400 bg-cyan-500/25 text-white'
+                          : step.status === 'skipped'
+                            ? 'border-white/10 bg-[#0c0d16] text-gray-500'
+                            : followUp
+                              ? 'border-fuchsia-400/60 bg-fuchsia-500/20 text-fuchsia-100'
+                              : 'border-emerald-400/50 bg-[#0c1a16] text-emerald-200'
+                      }`}
+                    >
+                      {isRunning ? <Loader2 size={14} className="animate-spin" /> : step.status === 'skipped' ? <Minus size={14} /> : <Icon size={14} />}
+                    </span>
+
+                    <div className="min-w-0 flex-1 pt-1">
+                      <div className="flex items-start gap-2">
+                        <p className={`flex-1 text-sm ${isRunning ? 'shimmer-text font-medium' : 'text-gray-200'}`}>
+                          {step.kind === 'research' ? step.detail.question ?? step.label : step.label}
+                        </p>
+                        {step.ms != null && <span className="shrink-0 font-mono text-[10px] text-gray-500">{formatMs(step.ms)}</span>}
+                      </div>
+
+                      {followUp && (
+                        <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-fuchsia-500/15 px-2 py-0.5 font-mono text-[10px] text-fuchsia-200">
+                          <Sparkles size={10} /> agent's own follow-up
+                        </p>
+                      )}
+
+                      {step.kind === 'plan' && step.detail.questions && (
+                        <ol className="mt-2 space-y-1">
+                          {step.detail.questions.map((q, i) => (
+                            <li key={q} className="flex gap-2 text-xs text-gray-400">
+                              <span className="font-mono text-cyan-300">{i + 1}.</span> {q}
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+
+                      {step.kind === 'research' && step.status === 'done' && (
+                        <>
+                          {step.detail.sources && step.detail.sources.length > 0 && (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {step.detail.sources.map((s) => (
+                                <button
+                                  key={s.chunk_id}
+                                  type="button"
+                                  onClick={() => setLensTarget(lensFor(s))}
+                                  title={s.snippet}
+                                  className="flex max-w-full items-center gap-1 rounded-md border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[10px] text-gray-400 transition hover:border-violet-400/40 hover:text-violet-100"
+                                >
+                                  <span className="font-mono text-violet-300">[{s.index}]</span>
+                                  <span className="truncate">{s.filename}</span>
+                                  {s.page_number != null && <span className="text-gray-600">p.{s.page_number}</span>}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {step.detail.finding && (
+                            <details className="group mt-2">
+                              <summary className="cursor-pointer list-none text-[11px] font-medium text-cyan-300/80 hover:text-cyan-200">
+                                <span className="group-open:hidden">Show findings</span>
+                                <span className="hidden group-open:inline">Hide findings</span>
+                              </summary>
+                              <div className="mt-2 rounded-xl bg-black/25 p-3 text-xs [&_.prose-nexus]:text-[12.5px]">
+                                <MarkdownContent content={step.detail.finding} citations={sources} onCite={openCitation} />
+                              </div>
+                            </details>
+                          )}
+                        </>
+                      )}
+
+                      {step.kind === 'reflect' && step.status === 'done' && (
+                        <p className="mt-1 text-xs text-gray-500">
+                          {typeof step.detail.follow_up === 'string' && step.detail.follow_up
+                            ? 'Gap found: launching one more investigation.'
+                            : 'Findings cover the goal. No gaps found.'}
+                        </p>
+                      )}
+
+                      {step.kind === 'write' && step.status === 'done' && step.detail.tokens_per_sec != null && (
+                        <p className="mt-1 font-mono text-[10px] text-gray-500">
+                          {step.detail.tokens} tokens · {step.detail.tokens_per_sec} tok/s
+                        </p>
+                      )}
+
+                      {step.kind === 'verify' && step.status === 'done' && step.detail.confidence != null && (
+                        <p className={`mt-1 text-xs font-medium ${confidenceTone(step.detail.confidence).text}`}>
+                          {step.detail.confidence}% of the report is supported by sources
+                        </p>
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
+
+              {running && (
+                <li className="relative flex gap-3 opacity-60">
+                  <span className="relative z-10 flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-dashed border-white/15 bg-[#0c0d16]">
+                    <span className="h-1.5 w-1.5 animate-ping rounded-full bg-cyan-300" />
+                  </span>
+                  <p className="pt-1.5 font-mono text-[11px] text-gray-500">
+                    step {doneCount + 1} · {researchCount} questions researched
+                  </p>
+                </li>
+              )}
+            </ol>
+          </section>
+
+          {/* Report */}
+          <section className="glass min-w-0 rounded-3xl">
+            <div className="flex flex-wrap items-center gap-3 border-b border-white/[0.06] px-6 py-4">
+              <p className="flex items-center gap-2 text-sm font-semibold text-white">
+                <Telescope size={16} className="text-violet-300" /> Research report
+              </p>
+              {result && (
+                <div className="flex flex-wrap gap-1.5 font-mono text-[10px] text-gray-400">
+                  <span className="rounded-full border border-white/10 px-2 py-0.5">{result.stats.questions} questions</span>
+                  <span className="rounded-full border border-white/10 px-2 py-0.5">{result.stats.sources} sources</span>
+                  <span className="rounded-full border border-white/10 px-2 py-0.5">{result.stats.documents} documents</span>
+                  <span className="rounded-full border border-white/10 px-2 py-0.5">{result.stats.llm_calls} AI calls</span>
+                </div>
+              )}
+              {tone && confidence != null && (
+                <span className={`ml-auto flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${tone.ring} ${tone.text}`}>
+                  <ShieldCheck size={13} /> {confidence}% grounded
+                </span>
+              )}
+            </div>
+
+            <div className="px-6 py-6">
+              {report ? (
+                <div className="[&_.prose-nexus_h1]:text-gradient [&_.prose-nexus]:text-[15px] [&_.prose-nexus_h1]:text-2xl [&_.prose-nexus_h2]:mt-6 [&_.prose-nexus_h2]:border-b [&_.prose-nexus_h2]:border-white/[0.06] [&_.prose-nexus_h2]:pb-1.5">
+                  <MarkdownContent
+                    content={report}
+                    citations={sources}
+                    streaming={running && writing?.status === 'running'}
+                    onCite={running ? undefined : openCitation}
+                  />
+                </div>
+              ) : (
+                <div className="flex flex-col items-center py-16 text-center">
+                  <div className="relative">
+                    <div className="absolute inset-0 animate-ping rounded-full bg-violet-500/10" />
+                    <div className="relative flex h-16 w-16 items-center justify-center rounded-full border border-violet-400/20 bg-violet-500/10 text-violet-300">
+                      {running ? <Loader2 size={26} className="animate-spin" /> : <FileText size={26} />}
+                    </div>
+                  </div>
+                  <p className="mt-5 text-sm font-medium text-gray-300">
+                    {running ? 'The agent is researching…' : 'No report yet'}
+                  </p>
+                  <p className="mt-1 max-w-sm text-xs text-gray-500">
+                    The report starts streaming here as soon as every research question has been investigated.
+                  </p>
+                  <div className="mt-6 w-full max-w-md space-y-2">
+                    {[100, 85, 92, 60].map((w, i) => (
+                      <div key={i} className="h-2.5 animate-pulse rounded-full bg-white/[0.04]" style={{ width: `${w}%` }} />
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {result && report && (
+              <div className="flex flex-wrap gap-2 border-t border-white/[0.06] px-6 py-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(markdownExport)
+                    setCopied(true)
+                    window.setTimeout(() => setCopied(false), 1500)
+                  }}
+                  className="flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2 text-sm text-gray-200 transition hover:bg-white/[0.06]"
+                >
+                  {copied ? <Check size={15} className="text-emerald-400" /> : <Copy size={15} />}
+                  {copied ? 'Copied' : 'Copy report'}
+                </button>
+                <button
+                  type="button"
+                  onClick={download}
+                  className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:brightness-110"
+                >
+                  <Download size={15} /> Download .md
+                </button>
+                <span className="ml-auto flex items-center gap-1.5 self-center text-xs text-gray-500">
+                  <CheckCircle2 size={13} className="text-emerald-400" /> Completed in {formatMs(result.stats.total_ms)}
+                </span>
+              </div>
+            )}
+
+            {sources.length > 0 && (
+              <div className="border-t border-white/[0.06] px-6 py-5">
+                <p className="text-xs font-semibold uppercase tracking-wider text-gray-500">Sources ({sources.length})</p>
+                <div className="mt-3 grid gap-2 md:grid-cols-2">
+                  {sources.map((s) => (
+                    <button
+                      key={s.chunk_id}
+                      type="button"
+                      onClick={() => setLensTarget(lensFor(s))}
+                      className="group rounded-xl border border-white/[0.06] bg-white/[0.02] p-3 text-left transition hover:border-violet-400/30 hover:bg-violet-500/[0.05]"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-5 min-w-5 items-center justify-center rounded-md bg-violet-500/20 px-1 font-mono text-[10px] text-violet-200">
+                          {s.index}
+                        </span>
+                        <span className="truncate text-xs font-medium text-gray-200">{s.filename}</span>
+                        <span className="ml-auto shrink-0 font-mono text-[10px] text-gray-500">{s.page_number != null ? `p.${s.page_number}` : ''}</span>
+                      </div>
+                      <p className="mt-1.5 line-clamp-2 text-[11px] leading-4 text-gray-500">{s.snippet}</p>
+                      <p className="mt-1.5 flex items-center gap-1 text-[10px] text-violet-300 opacity-60 group-hover:opacity-100">
+                        <ScanSearch size={11} /> View in Source Lens
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      <SourceLens target={lensTarget} onClose={() => setLensTarget(null)} />
+    </div>
+  )
+}

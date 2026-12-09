@@ -33,10 +33,11 @@ from app.schemas.conversation import (
     StreamMessageRequest,
 )
 from app.services.audit_service import create_audit_log
-from app.services.llm_service import stream_answer
+from app.services.llm_service import LLM_MODEL, stream_answer
 from app.services.advanced_rag import (
     RERANK_MODEL,
     expand_queries,
+    expand_to_parents,
     fused_retrieve,
     rerank,
     verify_grounding,
@@ -413,6 +414,11 @@ def stream_message(
                     "queries": 1, "hits": len(chunks), "candidates": len(chunks),
                 })
 
+            # Small-to-big: read small documents (resumes, memos, certificates) in full.
+            retrieved_count = len(chunks)
+            chunks = expand_to_parents(retrieval_db, chunks)
+            trace["expanded"] = max(len(chunks) - retrieved_count, 0)
+
             built = build_context(retrieval_db, chunks, workspace_id)
 
         except Exception as error:
@@ -453,7 +459,7 @@ def stream_message(
             parts: list[str] = []
             t = perf_counter()
             first_token_ms = None
-            yield _stage(trace, "generate", "Answer generation", "running", None, {"model": "qwen2.5:3b"})
+            yield _stage(trace, "generate", "Answer generation", "running", None, {"model": LLM_MODEL})
 
             try:
                 for token in stream_answer(question, context, history):
@@ -477,7 +483,7 @@ def stream_message(
             elapsed = perf_counter() - t
             answer = "".join(parts).strip() or "The model returned an empty answer."
             yield _stage(trace, "generate", "Answer generation", "done", t, {
-                "model": "qwen2.5:3b",
+                "model": LLM_MODEL,
                 "tokens": len(parts),
                 "first_token_ms": first_token_ms,
                 "tokens_per_sec": round(len(parts) / elapsed, 1) if elapsed > 0 else None,

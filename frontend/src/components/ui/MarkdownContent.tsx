@@ -16,7 +16,14 @@ const CITE_PREFIX = '#cite-'
 /** Turn "[2]" into a link the renderer shows as a citation badge. */
 function linkCitations(content: string, count: number): string {
   if (count === 0) return content
-  return content.replace(/\[(\d{1,2})\](?!\()/g, (match, n: string) =>
+  // "[4, 5, 6]" or "[4,5]" -> "[4][5][6]"
+  const expanded = content.replace(/\[(\d{1,2}(?:\s*,\s*\d{1,2})+)\](?!\()/g, (_m, list: string) =>
+    list
+      .split(',')
+      .map((n) => `[${n.trim()}]`)
+      .join('')
+  )
+  return expanded.replace(/\[(\d{1,2})\](?!\()/g, (match, n: string) =>
     Number(n) >= 1 && Number(n) <= count ? `[${n}](${CITE_PREFIX}${n})` : match
   )
 }
