@@ -46,9 +46,12 @@ SYSTEM_PROMPT = (
     "generalize or add outside knowledge.\n"
     "4. Classify correctly: for example, skills are not jobs, internships are experience, and "
     "certifications are not projects.\n"
-    "5. Write naturally and confidently, like a knowledgeable human expert. Start with a direct "
-    "one or two sentence answer, then, only if useful, short bullet lists (each bullet on its own "
-    "line, starting with '- ') or a table when comparing.\n"
+    "5. Write naturally and confidently, like a knowledgeable human expert. Format:\n"
+    "   - A single fact (a number, a name, a date): one direct sentence, no bullets.\n"
+    "   - Anything with two or more facts (explain, describe, details, list): one short opening "
+    "sentence, then a bullet list with one fact per bullet. Put each bullet on its OWN line "
+    "starting with '- ' (never '•'), and leave an empty line before the list.\n"
+    "   - Comparisons: a Markdown table.\n"
     "6. Cite with [n] inside the sentence or bullet each fact comes from, never on a line by "
     "itself, and never write '[the document]', 'DOCUMENT CONTEXT' or 'sources provided'.\n"
     "7. Some sources may be about another document, subject or person: ignore them completely and "
@@ -57,6 +60,25 @@ SYSTEM_PROMPT = (
     "sentence and briefly mention what they do cover.\n"
     "9. No filler: no 'Key terms' line, no keyword summary, no generic disclaimers, no closing "
     "summary of unrelated information."
+)
+
+
+# Repeated right after the question: small local models follow instructions
+# at the end of the prompt far more reliably than rules in the system prompt.
+ANSWER_INSTRUCTIONS = (
+    "INSTRUCTIONS:\n"
+    "- Answer only this question, at the depth it asks for. Leave out every part of the "
+    "sources that it does not ask about.\n"
+    "- If the answer is one single fact (a number, a name, a date), reply with one sentence.\n"
+    "- Otherwise use exactly this layout: one short opening sentence, an empty line, then "
+    "bullet points starting with '- ', one fact per bullet, each on its own line.\n"
+    "- End every sentence and every bullet with the number of the source it comes from, "
+    "like [1] or [2].\n\n"
+    "LAYOUT EXAMPLE (the topic here is only an example; use the real facts from the sources):\n"
+    "The library app lets students borrow books online [1].\n\n"
+    "- Students search the catalogue and reserve a copy [1].\n"
+    "- It sends a reminder two days before the due date [2].\n"
+    "- It is built with React and Node.js [1]."
 )
 
 
@@ -81,8 +103,7 @@ def _build_messages(
         "content": (
             f"DOCUMENT CONTEXT:\n{context}\n\n"
             f"QUESTION:\n{question}\n\n"
-            "Answer only this question, at the depth it asks for. Leave out every part of the "
-            "sources that it does not ask about."
+            f"{ANSWER_INSTRUCTIONS}"
         ),
     })
 

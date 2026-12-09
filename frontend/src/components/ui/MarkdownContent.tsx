@@ -13,6 +13,35 @@ interface MarkdownContentProps {
 
 const CITE_PREFIX = '#cite-'
 
+/**
+ * Make model bullets render as real Markdown lists: "•", "●", "▪", "◦" or "–"
+ * at the start of a line (or several "•" items crammed into one line) become
+ * "- " list items, and a list that starts right after a sentence gets the
+ * blank line Markdown expects.
+ */
+function normalizeBullets(content: string): string {
+  const lines = content.replace(/\r\n/g, '\n').split('\n')
+  const out: string[] = []
+  for (const raw of lines) {
+    let line = raw
+    if (/\S\s+[•●▪◦]\s+\S/.test(line)) {
+      // "Intro: • a • b" -> separate items
+      const [first, ...rest] = line.split(/\s+[•●▪◦]\s+/)
+      out.push(first.replace(/^\s*[•●▪◦–]\s+/, '- '))
+      if (!/^\s*[•●▪◦–-]\s+/.test(first)) out.push('')
+      rest.forEach((item) => out.push(`- ${item.trim()}`))
+      continue
+    }
+    line = line.replace(/^(\s*)[•●▪◦–]\s+/, '$1- ')
+    const isItem = /^\s*(?:[-*+]|\d+[.)])\s+/.test(line)
+    const prev = out.length ? out[out.length - 1] : ''
+    const prevIsText = prev.trim() !== '' && !/^\s*(?:[-*+]|\d+[.)])\s+/.test(prev) && !/^\s*[#|>]/.test(prev)
+    if (isItem && prevIsText) out.push('')
+    out.push(line)
+  }
+  return out.join('\n')
+}
+
 /** Turn "[2]" into a link the renderer shows as a citation badge. */
 function linkCitations(content: string, count: number): string {
   if (count === 0) return content
@@ -74,7 +103,7 @@ export default function MarkdownContent({
           },
         }}
       >
-        {linkCitations(content, citations.length)}
+        {linkCitations(normalizeBullets(content), citations.length)}
       </Markdown>
     </div>
   )
