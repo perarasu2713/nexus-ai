@@ -191,6 +191,44 @@ def _cosine(a: list[float], b: list[float]) -> float:
     return dot / (na * nb) if na and nb else 0.0
 
 
+_EVIDENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+|\s*[\u2022\u25cf\u25aa\u2023]\s*")
+MAX_UNITS_PER_CHUNK = 40
+MAX_UNITS_TOTAL = 200
+
+
+def _evidence_units(chunks: list[dict]) -> list[tuple[int, str]]:
+    """
+    (chunk position, text) pieces to compare answer sentences against:
+    every source sentence or bullet, each pair of neighbouring ones, and the
+    whole passage as a fallback.
+    """
+
+    units: list[tuple[int, str]] = []
+    seen: set[str] = set()
+
+    def add(position: int, text: str) -> None:
+        key = " ".join(text.split()).lower()
+        if len(key) >= 12 and key not in seen and len(units) < MAX_UNITS_TOTAL:
+            seen.add(key)
+            units.append((position, text[:500]))
+
+    for position, chunk in enumerate(chunks):
+        content = chunk.get("content") or ""
+        add(position, content[:1500])
+        pieces = [p.strip() for p in _EVIDENCE_SPLIT.split(content) if p and p.strip()]
+        added = 0
+        for i, piece in enumerate(pieces):
+            if added >= MAX_UNITS_PER_CHUNK:
+                break
+            add(position, piece)
+            added += 1
+            if i + 1 < len(pieces) and added < MAX_UNITS_PER_CHUNK:
+                add(position, piece + " " + pieces[i + 1])
+                added += 1
+
+    return units
+
+
 def verify_grounding(answer: str, chunks: list[dict]) -> dict | None:
     """
     Score how well each answer sentence is supported by the retrieved passages.
@@ -210,18 +248,24 @@ def verify_grounding(answer: str, chunks: list[dict]) -> dict | None:
         return None
 
     sentences = sentences[:20]
-    chunk_vectors = [generate_embedding(c["content"]) for c in chunks]
+
+    # Compare each answer sentence with the individual sentences of the
+    # sources (and pairs of neighbouring ones), not with whole passages:
+    # a whole resume passage mixes many topics, which dilutes the similarity
+    # and made correct answers look only ~50% supported.
+    targets = _evidence_units(chunks)
+    target_vectors = [generate_embedding(text) for _, text in targets]
 
     results = []
     for text in sentences:
         vector = generate_embedding(text)
-        scores = [_cosine(vector, cv) for cv in chunk_vectors]
+        scores = [_cosine(vector, tv) for tv in target_vectors]
         best = max(range(len(scores)), key=lambda i: scores[i])
         support = scores[best]
         results.append({
             "text": text,
             "support": round(support, 3),
-            "source": best + 1,
+            "source": targets[best][0] + 1,
             "level": "strong" if support >= 0.55 else "partial" if support >= 0.4 else "weak",
         })
 
