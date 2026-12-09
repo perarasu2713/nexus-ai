@@ -788,7 +788,7 @@ export default function ExtractPage({ workspaceId, workspaceName, onGoToDocument
             <table className="w-full min-w-max border-separate border-spacing-0 text-sm">
               <thead>
                 <tr>
-                  <th className="sticky left-0 z-20 min-w-[220px] border-b border-white/[0.06] bg-[#0d0e18] px-4 py-3 text-left font-mono text-[10px] font-medium uppercase tracking-wider text-gray-500">
+                  <th className="sticky left-0 z-20 min-w-[220px] border-b border-white/[0.06] bg-[#0d0e18] shadow-[10px_0_14px_-10px_rgba(0,0,0,0.9)] border-r border-r-white/[0.06] px-4 py-3 text-left font-mono text-[10px] font-medium uppercase tracking-wider text-gray-500">
                     Document
                   </th>
                   {columns.map((c) => (
@@ -804,7 +804,7 @@ export default function ExtractPage({ workspaceId, workspaceName, onGoToDocument
               <tbody>
                 {visibleRows.map((row) => (
                   <tr key={row.document_id} className="animate-fade-up">
-                    <td className="sticky left-0 z-10 border-b border-white/[0.04] bg-[#0d0e18] px-4 py-3 align-top">
+                    <td className="sticky left-0 z-10 border-b border-white/[0.04] bg-[#0d0e18] shadow-[10px_0_14px_-10px_rgba(0,0,0,0.9)] border-r border-r-white/[0.06] px-4 py-3 align-top">
                       <div className="flex items-start gap-2">
                         <span className="mt-0.5 shrink-0">
                           {row.state === 'running' ? (

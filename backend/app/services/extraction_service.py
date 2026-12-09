@@ -18,6 +18,7 @@ audit trail never contain field values or document text.
 
 import logging
 import re
+import unicodedata
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -50,7 +51,10 @@ _EMPTY_VALUES = {
     "no information", "no information found", "...", "\u2026",
 }
 
-_TOKEN = re.compile(r"[a-z0-9@.+#%$/-]+")
+# Numbers stay whole ("8.17", "12,400") so an invented "9.5" never matches "8.17";
+# everything else is compared word by word.
+_TOKEN = re.compile(r"\d+(?:[.,]\d+)*|[a-z0-9]+")
+_DASHES = re.compile(r"[\u2010-\u2015\u2212\u00ad]")
 
 
 # ---------- evidence ----------
@@ -188,8 +192,17 @@ def parse_extraction(data: dict, fields: list[dict]) -> dict[str, tuple[str, int
 
 # ---------- verification (deterministic) ----------
 
+def _canon(text: str) -> str:
+    """Lower-case, Unicode-normalised text with one kind of hyphen and single spaces."""
+
+    text = unicodedata.normalize("NFKC", text or "")
+    text = _DASHES.sub("-", text).lower()
+    text = re.sub(r"\s*-\s*", "-", text)
+    return " ".join(text.split())
+
+
 def _tokens(text: str) -> list[str]:
-    return [t.strip(".-/") for t in _TOKEN.findall(text.lower()) if len(t.strip(".-/")) >= 2 or t.isdigit()]
+    return [t for t in _TOKEN.findall(_canon(text)) if len(t) >= 2 or t.isdigit()]
 
 
 def support_score(value: str, passage: str) -> float:
@@ -201,9 +214,12 @@ def support_score(value: str, passage: str) -> float:
 
     if not value:
         return 0.0
-    v = " ".join(value.lower().split())
-    p = " ".join(passage.lower().split())
+    v, p = _canon(value), _canon(passage)
     if v in p:
+        return 1.0
+    # Lists ("A; B; C"): every item found as written also counts as exact.
+    items = [i.strip() for i in re.split(r"\s*[;|]\s*", v) if i.strip()]
+    if len(items) > 1 and all(i in p for i in items):
         return 1.0
 
     value_tokens = _tokens(value)
