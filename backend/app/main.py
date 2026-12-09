@@ -15,6 +15,7 @@ from app.api.routes.conversations import router as conversations_router
 from app.api.routes.stats import router as stats_router
 from app.api.routes.galaxy import router as galaxy_router
 from app.api.routes.agent import router as agent_router
+from app.api.routes.extract import router as extract_router
 
 app = FastAPI(
     title=settings.app_name,
@@ -99,6 +100,12 @@ app.include_router(
     agent_router,
     prefix="/api/v1",
     tags=["Research Agent"]
+)
+
+app.include_router(
+    extract_router,
+    prefix="/api/v1",
+    tags=["Extraction Studio"]
 )
 
 

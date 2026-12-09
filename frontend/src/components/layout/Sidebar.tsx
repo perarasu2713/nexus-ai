@@ -12,6 +12,7 @@ import {
   MonitorSmartphone,
   Orbit,
   Settings,
+  Table2,
   UserPlus,
   Users,
   X,
@@ -21,7 +22,7 @@ import WorkspaceSwitcher from '../workspaces/WorkspaceSwitcher'
 import type { AuthUser } from '../../services/authService'
 import type { WorkspaceRole, WorkspaceSummary } from '../../services/workspaceService'
 
-export type Page = 'dashboard' | 'chat' | 'agent' | 'documents' | 'quiz' | 'galaxy' | 'activity'
+export type Page = 'dashboard' | 'chat' | 'agent' | 'extract' | 'documents' | 'quiz' | 'galaxy' | 'activity'
 
 interface SidebarProps {
   user: AuthUser
@@ -45,6 +46,7 @@ const NAV: { page: Page; label: string; icon: typeof LayoutDashboard; badge?: st
   { page: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { page: 'chat', label: 'AI Chat', icon: MessageSquare },
   { page: 'agent', label: 'Research Agent', icon: Bot, badge: 'AI' },
+  { page: 'extract', label: 'Extraction Studio', icon: Table2, badge: 'NEW' },
   { page: 'documents', label: 'Documents', icon: Files },
   { page: 'quiz', label: 'Quiz Lab', icon: GraduationCap },
   { page: 'galaxy', label: 'Knowledge Galaxy', icon: Orbit, badge: '3D' },

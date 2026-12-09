@@ -30,6 +30,7 @@ import DashboardPage from './pages/DashboardPage'
 import DocumentsPage from './pages/DocumentsPage'
 import QuizPage from './pages/QuizPage'
 import ResearchPage from './pages/ResearchPage'
+import ExtractPage from './pages/ExtractPage'
 
 // three.js is large: load the Galaxy only when it is opened.
 const GalaxyPage = lazy(() => import('./pages/GalaxyPage'))
@@ -41,6 +42,7 @@ const PAGE_TITLES: Record<Page, string> = {
   dashboard: 'Dashboard',
   chat: 'AI Chat',
   agent: 'Research Agent',
+  extract: 'Extraction Studio',
   documents: 'Documents',
   quiz: 'Quiz Lab',
   galaxy: 'Knowledge Galaxy',
@@ -305,6 +307,14 @@ function App() {
             )}
             {page === 'agent' && (
               <ResearchPage key={workspaceId} workspaceId={workspaceId} workspaceName={workspaceName} />
+            )}
+            {page === 'extract' && (
+              <ExtractPage
+                key={workspaceId}
+                workspaceId={workspaceId}
+                workspaceName={workspaceName}
+                onGoToDocuments={() => navigate('documents')}
+              />
             )}
             {page === 'activity' && <ActivityPage />}
           </div>
